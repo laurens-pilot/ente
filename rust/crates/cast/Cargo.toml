@@ -2,16 +2,20 @@
 name = "ente-cast"
 edition.workspace = true
 
+[features]
+default = ["media"]
+media = ["dep:ente-live-photo", "dep:futures-util", "dep:tempfile", "ente-core/http"]
+
 [dependencies]
-ente-core.workspace = true
+ente-core = { path = "../core", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ente-live-photo.workspace = true
-futures-util.workspace = true
-tempfile.workspace = true
+ente-live-photo = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 mockito.workspace = true

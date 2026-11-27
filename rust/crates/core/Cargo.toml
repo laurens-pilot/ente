@@ -2,6 +2,10 @@
 name = "ente-core"
 edition.workspace = true
 
+[features]
+default = ["http"]
+http = ["dep:bytes", "dep:futures-core", "dep:gloo-timers", "dep:reqwest", "dep:rustls", "dep:rustls-platform-verifier", "dep:tokio"]
+
 [dependencies]
 argon2.workspace = true
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
@@ -15,7 +19,7 @@ hpke = { version = "0.15.1", default-features = false, features = ["alloc", "cha
 log.workspace = true
 md-5.workspace = true
 rand_core_06 = { package = "rand_core", version = "0.6.0", features = ["getrandom"] }
-reqwest = { workspace = true, features = ["http2", "charset", "system-proxy", "json", "rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
+reqwest = { workspace = true, optional = true, features = ["http2", "charset", "system-proxy", "json", "rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
 salsa20 = "0.10.0"
 serde.workspace = true
 serde_json.workspace = true
@@ -27,17 +31,17 @@ x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 zeroize.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-bytes = "1.12.1"
-futures-core = "0.3.34"
-reqwest = { workspace = true, features = ["stream", "gzip", "brotli"] }
-tokio = { workspace = true, features = ["time"] }
+bytes = { version = "1.12.1", optional = true }
+futures-core = { version = "0.3.34", optional = true }
+reqwest = { workspace = true, optional = true, features = ["stream", "gzip", "brotli"] }
+tokio = { workspace = true, optional = true, features = ["time"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-platform-verifier = "0.7.0"
+rustls = { version = "0.23.46", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = { version = "0.7.0", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-gloo-timers = { version = "0.4.0", features = ["futures"] }
+gloo-timers = { version = "0.4.0", optional = true, features = ["futures"] }
 
 [dev-dependencies]
 mockito.workspace = true
@@ -45,3 +49,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "ping"
+required-features = ["http"]

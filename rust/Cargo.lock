@@ -2721,6 +2721,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ente-frame"
+version = "0.0.0"
+dependencies = [
+ "ab_glyph",
+ "chrono",
+ "dirs",
+ "ente-cast",
+ "ente-core",
+ "jpeg-encoder",
+ "mockito",
+ "png",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zune-jpeg 0.5.16-rc3",
+]
+
+[[package]]
 name = "ente-frb-lib"
 version = "0.0.0"
 dependencies = [

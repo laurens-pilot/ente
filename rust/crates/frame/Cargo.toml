@@ -1,0 +1,23 @@
+[package]
+name = "ente-frame"
+edition.workspace = true
+
+[dependencies]
+ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }
+chrono.workspace = true
+ente-cast = { path = "../cast", default-features = false }
+ente-core = { path = "../core", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zune-jpeg = { git = "https://github.com/etemesi254/zune-image.git", rev = "2f9086b07cdf5a36621ce18f79d310f99b751de9" }
+
+[dev-dependencies]
+dirs.workspace = true
+jpeg-encoder.workspace = true
+mockito.workspace = true
+png = "0.18.1"
+reqwest = { workspace = true, features = ["blocking", "json", "rustls-tls-webpki-roots"] }
+
+[lints]
+workspace = true
