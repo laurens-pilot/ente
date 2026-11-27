@@ -1,5 +1,5 @@
 use std::{
-    io::{BufReader, Read},
+    io::Read,
     time::{Duration, Instant},
 };
 
@@ -8,11 +8,14 @@ use ente_core::{
     b64,
     crypto::{Nonce, secretbox, stream},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{
+    Deserialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 
 use crate::{
     Error, Library, Pairing, PairingStatus, PanelProfile, Photo, Result,
-    image::{ImageError, Rendered, decode_original, render, render_jpeg},
+    image::{ImageError, Rendered, decode_original, render},
     library::MAX_ORIGINAL_BYTES,
     remote::{apply_page, decrypt_stream},
     transport::{Method, Request, Response, Transport},
@@ -167,11 +170,9 @@ impl<T: Transport> Client<T> {
         loop {
             let since = library.cursor();
             let response = self.authenticated(pairing, &format!("/cast/diff?sinceTime={since}"))?;
-            let body = BufReader::with_capacity(
-                DIFF_READ_BUFFER_BYTES,
-                limited(response, DIFF_PAGE_BYTES)?,
-            );
-            let page = apply_page(body, &collection_key, library)?;
+            let body = read_whole_page(response)?;
+            serde_json::from_slice::<IgnoredAny>(&body)?;
+            let page = apply_page(&body[..], &collection_key, library)?;
             summary.pages += 1;
             summary.upserted += page.upserted;
             summary.skipped += page.skipped;
@@ -213,7 +214,7 @@ impl<T: Transport> Client<T> {
         let jpeg = self.thumbnail(pairing, photo)?;
         let fetched_in = started.elapsed();
         let started = Instant::now();
-        let rendered = render_jpeg(&jpeg, profile)?;
+        let rendered = render_thumbnail(&jpeg, profile)?;
         Ok(Shown {
             rendered,
             source: Source::Thumbnail,
@@ -356,6 +357,20 @@ struct SignedUrl {
     url: String,
 }
 
+fn render_thumbnail(
+    jpeg: &[u8],
+    profile: &PanelProfile,
+) -> std::result::Result<Rendered, ImageError> {
+    let mut canvas = decode_original(&mut &jpeg[..], profile.width, profile.height)?;
+    let frame = render(&mut canvas, profile)?;
+    let (source_width, source_height) = canvas.source_size();
+    Ok(Rendered {
+        frame,
+        source_width,
+        source_height,
+    })
+}
+
 fn authenticated_error(response: Response<'_>) -> Error {
     #[derive(Deserialize)]
     struct Rejection {
@@ -380,6 +395,21 @@ fn limited(response: Response<'_>, maximum: u64) -> Result<impl Read + '_> {
         inner: response.body,
         remaining: maximum,
     })
+}
+
+fn read_whole_page(response: Response<'_>) -> Result<Vec<u8>> {
+    let capacity = response.content_length.unwrap_or(0).min(DIFF_PAGE_BYTES);
+    let mut page = Vec::with_capacity(usize::try_from(capacity).unwrap_or(0));
+    let mut body = limited(response, DIFF_PAGE_BYTES)?;
+    let mut chunk = vec![0; DIFF_READ_BUFFER_BYTES];
+    loop {
+        match body.read(&mut chunk) {
+            Ok(0) => return Ok(page),
+            Ok(read) => page.extend_from_slice(&chunk[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 fn read_limited(response: Response<'_>, maximum: u64) -> Result<Vec<u8>> {

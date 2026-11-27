@@ -1,4 +1,5 @@
 mod http;
+mod run;
 
 use std::{
     error::Error,
@@ -12,10 +13,11 @@ use std::{
 
 use ente_frame::{
     Client, DEFAULT_ENDPOINT, Library, LocalTime, Pairing, PairingStatus, Panel, PanelProfile,
-    Photo, Picker, ReceiverCredentials, Rotation, Source,
+    Photo, Picker, ReceiverCredentials, Rotation, Source, Status,
     image::{JpegError, Oriented, RowSource, decode_jpeg, decode_original, render_jpeg},
     pairing_screen,
     panel::Frame,
+    status_screen,
     swatch::swatch,
 };
 use http::BlockingTransport;
@@ -48,6 +50,7 @@ struct Options {
     out: Option<PathBuf>,
     now: Option<i64>,
     code: String,
+    speed: f64,
 }
 
 impl Options {
@@ -82,10 +85,12 @@ fn run() -> Outcome {
         "decode" => decode(&options),
         "swatch" => write_swatch(&options),
         "pairing-screen" => write_pairing_screen(&options),
+        "status-screens" => write_status_screens(&options),
+        "run" => run::run(&options),
         "unpair" => unpair(),
         _ => {
             eprintln!(
-                "usage: frame_sim <pair|sync|render|decode|swatch|pairing-screen|unpair> [--panel 13in3|7in3|4in26|2in9] [--landscape] [--rotation 0|90|270] [--count N] [--original] [--file JPEG] [--out DIR] [--date YYYY-MM-DD] [--code CODE]"
+                "usage: frame_sim <pair|sync|render|decode|swatch|pairing-screen|status-screens|run|unpair> [--panel 13in3|7in3|4in26|2in9] [--landscape] [--rotation 0|90|270] [--count N] [--original] [--file JPEG] [--out DIR] [--date YYYY-MM-DD] [--code CODE] [--speed N]"
             );
             std::process::exit(2);
         }
@@ -102,6 +107,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Box<
         out: None,
         now: None,
         code: "K7Q2XM".to_owned(),
+        speed: 1.0,
     };
     while let Some(flag) = args.next() {
         if flag == "--landscape" {
@@ -121,6 +127,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Box<
             "--file" => options.file = Some(PathBuf::from(value)),
             "--date" => options.now = Some(noon_ist(&value)?),
             "--code" => options.code = value,
+            "--speed" => options.speed = value.parse()?,
             _ => return Err(format!("unknown option {flag}").into()),
         }
     }
@@ -163,7 +170,10 @@ fn load() -> Result<State, Box<dyn Error>> {
 }
 
 fn save(state: &State) -> Outcome {
-    let path = state_path()?;
+    write_state(&state_path()?, state)
+}
+
+fn write_state(path: &Path, state: &impl Serialize) -> Outcome {
     let directory = path.parent().ok_or("state path has no parent")?;
     fs::create_dir_all(directory)?;
     fs::set_permissions(directory, Permissions::from_mode(0o700))?;
@@ -178,6 +188,38 @@ fn save(state: &State) -> Outcome {
     file.write_all(&serde_json::to_vec_pretty(state)?)?;
     file.sync_all()?;
     fs::rename(staging, path)?;
+    Ok(())
+}
+
+fn write_status_screens(options: &Options) -> Outcome {
+    let out = output_directory(options)?;
+    let profile = options.profile();
+    for (name, status) in [
+        (
+            "wifi-down",
+            Status::WifiDown {
+                network: "Ente Office".to_owned(),
+            },
+        ),
+        ("unreachable", Status::Unreachable),
+        (
+            "empty-album",
+            Status::EmptyAlbum {
+                album: Some("Hackathon 2026".to_owned()),
+            },
+        ),
+        ("unpaired", Status::Unpaired),
+    ] {
+        let started = Instant::now();
+        let frame = status_screen(&profile, &status)?;
+        let path = out.join(format!("{}.png", options.stem(name)));
+        write_frame(&path, &profile, &frame)?;
+        println!(
+            "Wrote {} in {} ms",
+            path.display(),
+            started.elapsed().as_millis()
+        );
+    }
     Ok(())
 }
 

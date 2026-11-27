@@ -31,7 +31,9 @@ impl Transport for BlockingTransport {
         if let Some(body) = request.body {
             builder = builder.body(body.to_vec());
         }
-        let response = builder.send().map_err(TransportError::new)?;
+        let response = builder
+            .send()
+            .map_err(|error| TransportError::new(error.without_url()))?;
         Ok(Response {
             status: response.status().as_u16(),
             location: response

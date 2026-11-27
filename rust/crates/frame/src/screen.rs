@@ -1,4 +1,5 @@
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
@@ -31,16 +32,59 @@ const BLOCK_CENTRE: f32 = 0.46;
 const COVERAGE_THRESHOLD: f32 = 0.5;
 const SHRINK_STEP: f32 = 0.9;
 const MAX_SHRINKS: usize = 12;
+const TITLE_SIZE: f32 = 0.08;
+const TITLE_LINE_SPACING: f32 = 1.25;
+const MAX_TITLE_LINES: usize = 3;
+const MAX_BODY_LINES: usize = 5;
+const TITLE_GAP: f32 = 0.06;
+const MAX_ALBUM_CHARS: usize = 32;
+const ELLIPSIS: char = '\u{2026}';
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Status {
+    WifiDown { network: String },
+    Unreachable,
+    EmptyAlbum { album: Option<String> },
+    Unpaired,
+}
+
+impl Status {
+    fn wording(&self, font: &FontRef<'_>) -> (String, String) {
+        match self {
+            Self::WifiDown { network } => (
+                "Can\u{2019}t connect to Wi-Fi".to_owned(),
+                match printable(font, network) {
+                    Some(network) => format!(
+                        "The frame can\u{2019}t join \u{201c}{network}\u{201d}. Check that the network is on and in range. The frame keeps trying."
+                    ),
+                    None => "Check that the network is on and in range. The frame keeps trying."
+                        .to_owned(),
+                },
+            ),
+            Self::Unreachable => (
+                "Can\u{2019}t reach Ente".to_owned(),
+                "The frame is online, but Ente isn\u{2019}t answering. The frame keeps trying."
+                    .to_owned(),
+            ),
+            Self::EmptyAlbum { album } => (
+                match album.as_deref().and_then(|album| printable(font, album)) {
+                    Some(album) => format!("No photos in \u{201c}{album}\u{201d} yet"),
+                    None => "No photos in this album yet".to_owned(),
+                },
+                "Photos you add to the album in Ente Photos will appear here.".to_owned(),
+            ),
+            Self::Unpaired => (
+                "This frame was unpaired".to_owned(),
+                "A new pairing code will appear in a moment.".to_owned(),
+            ),
+        }
+    }
+}
 
 pub fn pairing_screen(profile: &PanelProfile, code: &str) -> Result<Frame> {
-    let display = FontRef::try_from_slice(DISPLAY_FONT).map_err(|_| Error::InvalidFont)?;
-    let text = FontRef::try_from_slice(TEXT_FONT).map_err(|_| Error::InvalidFont)?;
-    let white = ink_code(profile, Ink::White);
-    let black = ink_code(profile, Ink::Black);
-    let mut canvas = Canvas {
-        frame: Frame::new(profile, white),
-        ink: black,
-    };
+    let (display, text) = fonts()?;
+    let mut canvas = Canvas::blank(profile);
 
     let (width, height) = (profile.width as f32, profile.height as f32);
     let unit = width.min(height);
@@ -73,11 +117,122 @@ pub fn pairing_screen(profile: &PanelProfile, code: &str) -> Result<Frame> {
         );
     }
 
-    let brand_size = (unit * BRAND_SIZE).max(MIN_TEXT_PX);
-    let brand = Line::new(&text, brand_size, BRAND, 0.0);
-    canvas.draw(&brand, width, height - unit * MARGIN);
-
+    canvas.draw_brand(&text);
     Ok(canvas.frame)
+}
+
+pub fn status_screen(profile: &PanelProfile, status: &Status) -> Result<Frame> {
+    let (display, text) = fonts()?;
+    let mut canvas = Canvas::blank(profile);
+    let (width, height) = (profile.width as f32, profile.height as f32);
+    let unit = width.min(height);
+    let available = width - 2.0 * unit * MARGIN;
+    let (title, body) = status.wording(&display);
+
+    let (title_size, title_lines) = wrapped(
+        &display,
+        (unit * TITLE_SIZE).max(MIN_TEXT_PX),
+        &title,
+        available,
+        MAX_TITLE_LINES,
+    );
+    let (body_size, body_lines) = wrapped(
+        &text,
+        (unit * BODY_SIZE).max(MIN_TEXT_PX),
+        &body,
+        available,
+        MAX_BODY_LINES,
+    );
+    let title_advance = title_size * TITLE_LINE_SPACING;
+    let body_advance = body_size * LINE_SPACING;
+    let title_cap = cap_height(&display) * title_size;
+    let body_cap = cap_height(&text) * body_size;
+    let gap = unit * TITLE_GAP;
+    let title_height = title_advance * title_lines.len().saturating_sub(1) as f32 + title_cap;
+    let body_height = body_advance * body_lines.len().saturating_sub(1) as f32 + body_cap;
+    let top = height * BLOCK_CENTRE - (title_height + gap + body_height) / 2.0;
+
+    for (index, line) in title_lines.iter().enumerate() {
+        let line = Line::new(&display, title_size, line, 0.0);
+        canvas.draw(&line, width, top + title_cap + title_advance * index as f32);
+    }
+    let first_body_baseline = top + title_height + gap + body_cap;
+    for (index, line) in body_lines.iter().enumerate() {
+        let line = Line::new(&text, body_size, line, 0.0);
+        canvas.draw(
+            &line,
+            width,
+            first_body_baseline + body_advance * index as f32,
+        );
+    }
+    canvas.draw_brand(&text);
+    Ok(canvas.frame)
+}
+
+fn fonts() -> Result<(FontRef<'static>, FontRef<'static>)> {
+    Ok((
+        FontRef::try_from_slice(DISPLAY_FONT).map_err(|_| Error::InvalidFont)?,
+        FontRef::try_from_slice(TEXT_FONT).map_err(|_| Error::InvalidFont)?,
+    ))
+}
+
+fn printable(font: &FontRef<'_>, name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty()
+        || name
+            .chars()
+            .any(|character| font.glyph_id(character).0 == 0)
+    {
+        return None;
+    }
+    if name.chars().count() <= MAX_ALBUM_CHARS {
+        return Some(name.to_owned());
+    }
+    let shortened: String = name.chars().take(MAX_ALBUM_CHARS - 1).collect();
+    Some(format!("{}{ELLIPSIS}", shortened.trim_end()))
+}
+
+fn wrapped(
+    font: &FontRef<'_>,
+    size: f32,
+    text: &str,
+    available: f32,
+    max_lines: usize,
+) -> (f32, Vec<String>) {
+    let mut size = size;
+    for _ in 0..MAX_SHRINKS {
+        let lines = word_wrap(font, size, text, available);
+        let fits = lines.len() <= max_lines
+            && lines
+                .iter()
+                .all(|line| Line::new(font, size, line, 0.0).width <= available);
+        if fits {
+            return (size, lines);
+        }
+        size *= SHRINK_STEP;
+    }
+    (size, word_wrap(font, size, text, available))
+}
+
+fn word_wrap(font: &FontRef<'_>, size: f32, text: &str, available: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{current} {word}")
+        };
+        if current.is_empty() || Line::new(font, size, &candidate, 0.0).width <= available {
+            current = candidate;
+        } else {
+            lines.push(std::mem::replace(&mut current, word.to_owned()));
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
 }
 
 fn ink_code(profile: &PanelProfile, ink: Ink) -> u8 {
@@ -183,6 +338,20 @@ struct Canvas {
 }
 
 impl Canvas {
+    fn blank(profile: &PanelProfile) -> Self {
+        Self {
+            frame: Frame::new(profile, ink_code(profile, Ink::White)),
+            ink: ink_code(profile, Ink::Black),
+        }
+    }
+
+    fn draw_brand(&mut self, font: &FontRef<'_>) {
+        let (width, height) = (self.frame.width as f32, self.frame.height as f32);
+        let unit = width.min(height);
+        let brand = Line::new(font, (unit * BRAND_SIZE).max(MIN_TEXT_PX), BRAND, 0.0);
+        self.draw(&brand, width, height - unit * MARGIN);
+    }
+
     fn draw(&mut self, line: &Line<'_>, canvas_width: f32, baseline: f32) {
         let left = ((canvas_width - line.width) / 2.0).round();
         let baseline = baseline.round();
@@ -318,6 +487,90 @@ mod tests {
             assert!(slack <= profile.width / 50, "{slack}");
             assert!(right - left > profile.width * 2 / 3, "{}", right - left);
             assert!(bottom - top > profile.height / 14, "{}", bottom - top);
+        }
+    }
+
+    fn statuses() -> Vec<Status> {
+        vec![
+            Status::WifiDown {
+                network: "Ente Office 5G".to_owned(),
+            },
+            Status::WifiDown {
+                network: "\u{1f4f6}".to_owned(),
+            },
+            Status::Unreachable,
+            Status::EmptyAlbum {
+                album: Some("Hackathon".to_owned()),
+            },
+            Status::EmptyAlbum {
+                album: Some(
+                    "A really quite long album name about our trip to the mountains".to_owned(),
+                ),
+            },
+            Status::EmptyAlbum { album: None },
+            Status::Unpaired,
+        ]
+    }
+
+    #[test]
+    fn status_screens_are_black_on_white_inside_the_margins() {
+        for profile in profiles() {
+            let white = ink_code(&profile, Ink::White);
+            let black = ink_code(&profile, Ink::Black);
+            let margin = (profile.width.min(profile.height) as f32 * MARGIN / 2.0) as u32;
+            let mut frames = Vec::new();
+            for status in statuses() {
+                let frame = status_screen(&profile, &status).unwrap();
+                assert_eq!(frame.bytes.len(), profile.frame_bytes());
+                let pixels = inked(&frame, black);
+                assert!(!pixels.is_empty(), "{status:?}");
+                for &(x, y) in &pixels {
+                    assert!(
+                        x >= margin
+                            && x < frame.width - margin
+                            && y >= margin
+                            && y < frame.height - margin,
+                        "{status:?} {profile:?} {x},{y}"
+                    );
+                }
+                for y in 0..frame.height {
+                    for x in 0..frame.width {
+                        let code = frame.code(x, y);
+                        assert!(code == white || code == black);
+                    }
+                }
+                frames.push(frame.bytes);
+            }
+            for (index, frame) in frames.iter().enumerate() {
+                assert!(!frames[index + 1..].contains(frame), "{index}");
+            }
+        }
+    }
+
+    #[test]
+    fn album_and_network_names_fall_back_when_they_cannot_be_drawn() {
+        let display = FontRef::try_from_slice(DISPLAY_FONT).unwrap();
+        assert_eq!(printable(&display, " Office "), Some("Office".to_owned()));
+        assert_eq!(printable(&display, "\u{1f4f7} trip"), None);
+        assert_eq!(printable(&display, "   "), None);
+        let long = printable(&display, &"x".repeat(100)).unwrap();
+        assert_eq!(long.chars().count(), MAX_ALBUM_CHARS);
+        assert!(long.ends_with(ELLIPSIS));
+        let (title, _) = Status::EmptyAlbum {
+            album: Some("\u{4e2d}\u{6587}".to_owned()),
+        }
+        .wording(&display);
+        assert_eq!(title, "No photos in this album yet");
+    }
+
+    #[test]
+    fn words_wrap_within_the_available_width() {
+        let text = FontRef::try_from_slice(TEXT_FONT).unwrap();
+        let lines = word_wrap(&text, 20.0, "one two three four five six seven", 120.0);
+        assert!(lines.len() > 1);
+        assert_eq!(lines.join(" "), "one two three four five six seven");
+        for line in &lines {
+            assert!(Line::new(&text, 20.0, line, 0.0).width <= 120.0, "{line}");
         }
     }
 

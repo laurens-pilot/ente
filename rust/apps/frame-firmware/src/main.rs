@@ -13,16 +13,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
-use ente_core::urls::PRODUCTION_API_ORIGIN;
-use ente_frame::{Client, DEFAULT_ENDPOINT, Rotation};
+use ente_frame::{Client, Controller, DEFAULT_ENDPOINT, Rotation, Settings};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use log::{error, info, warn};
 
-use app::App;
+use app::Hardware;
 use board::Board;
-use network::WifiCredentials;
+use memory::Memory;
+use network::{Wifi, WifiCredentials};
 use store::Store;
 use transport::EspTransport;
 
@@ -42,14 +42,16 @@ fn main() -> Result<()> {
         board::FRAME_PANEL.id()
     );
     info!(
-        "{} with {} panel, {}x{} canvas ({rotation:?})",
+        "{} with {} panel, {}x{} canvas ({rotation:?}); {}",
         board.name,
         board.panel.name(),
         profile.width,
-        profile.height
+        profile.height,
+        Memory::now()
     );
 
-    if board.any_button_pressed() {
+    let test_pattern = board.any_button_pressed();
+    if test_pattern {
         info!("Button held at boot: showing the test pattern");
         show_test_pattern(&mut board);
     }
@@ -65,18 +67,25 @@ fn main() -> Result<()> {
     };
     let event_loop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
-    let wifi = network::connect(peripherals.modem, event_loop, nvs.clone(), &credentials)?;
-    let _sntp = network::sync_time()
-        .inspect_err(|failure| error!("Time sync failed: {failure:#}"))
-        .ok();
-    let ping_url = format!("{PRODUCTION_API_ORIGIN}/ping");
-    match network::get(&ping_url) {
-        Ok((status, body)) => info!("GET {ping_url} returned {status}: {body}"),
-        Err(failure) => error!("GET {ping_url} failed: {failure:#}"),
-    }
+    let wifi = Wifi::start(peripherals.modem, event_loop, nvs.clone(), &credentials)?;
+    let store = Store::open(nvs)?;
 
+    let originals = option_env!("FRAME_ORIGINALS") == Some("1");
+    info!(
+        "Original JPEGs are {}",
+        if originals { "enabled" } else { "disabled" }
+    );
+    let settings = Settings {
+        profile,
+        originals,
+        seed: random_seed(),
+    };
     let client = Client::new(EspTransport::new(DEFAULT_ENDPOINT), DEFAULT_ENDPOINT);
-    App::new(board, profile, client, Store::open(nvs)?, wifi).run()
+    let mut controller = Controller::new(client, Hardware::new(board, wifi, store), settings);
+    if test_pattern || cfg!(feature = "bench") {
+        controller.forget_screen();
+    }
+    controller.run()
 }
 
 fn show_test_pattern(board: &mut Board) {
@@ -90,4 +99,11 @@ fn show_test_pattern(board: &mut Board) {
     if let Err(failure) = board.panel.show(&frame) {
         error!("Test pattern failed: {failure:#}");
     }
+}
+
+fn random_seed() -> u64 {
+    let bytes: [u8; 8] = ente_core::crypto::random_bytes(8)
+        .try_into()
+        .unwrap_or_default();
+    u64::from_le_bytes(bytes)
 }
