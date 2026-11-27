@@ -58,15 +58,59 @@ impl LinearRgb {
     }
 
     pub(crate) fn to_oklab(self) -> Oklab {
+        self.to_oklab_with(f32::cbrt)
+    }
+
+    pub(crate) fn to_oklab_approx(self, cube_root: &CubeRoot) -> Oklab {
+        self.to_oklab_with(|value| cube_root.of(value))
+    }
+
+    fn to_oklab_with(self, cbrt: impl Fn(f32) -> f32) -> Oklab {
         let [r, g, b] = self.0;
-        let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
-        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
-        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+        let l = cbrt(0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b);
+        let m = cbrt(0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b);
+        let s = cbrt(0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b);
         Oklab {
             l: 0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
             a: 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
             b: 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
         }
+    }
+}
+
+const CUBE_ROOT_STEPS: usize = 64;
+const MANTISSA_BITS: u32 = 23;
+
+pub(crate) struct CubeRoot {
+    octaves: [[f32; CUBE_ROOT_STEPS + 1]; 3],
+}
+
+impl CubeRoot {
+    pub(crate) fn new() -> Self {
+        Self {
+            octaves: std::array::from_fn(|octave| {
+                std::array::from_fn(|step| {
+                    let mantissa = 1.0 + step as f64 / CUBE_ROOT_STEPS as f64;
+                    (mantissa * f64::from(1u32 << octave)).cbrt() as f32
+                })
+            }),
+        }
+    }
+
+    pub(crate) fn of(&self, value: f32) -> f32 {
+        let magnitude = value.abs();
+        if magnitude < f32::MIN_POSITIVE {
+            return 0.0;
+        }
+        let bits = magnitude.to_bits();
+        let exponent = (bits >> MANTISSA_BITS) as i32 - 127;
+        let mantissa = bits & ((1 << MANTISSA_BITS) - 1);
+        let position = mantissa as f32 * (CUBE_ROOT_STEPS as f32 / (1u32 << MANTISSA_BITS) as f32);
+        let step = position as usize;
+        let row = &self.octaves[exponent.rem_euclid(3) as usize];
+        let root = row[step] + (position - step as f32) * (row[step + 1] - row[step]);
+        let scale = f32::from_bits(((exponent.div_euclid(3) + 127) as u32) << MANTISSA_BITS);
+        (root * scale).copysign(value)
     }
 }
 
@@ -90,7 +134,10 @@ impl Oklab {
 }
 
 pub(crate) fn srgb8_to_linear(value: u8) -> f32 {
-    let encoded = f32::from(value) / 255.0;
+    srgb_to_linear(f32::from(value) / 255.0)
+}
+
+pub(crate) fn srgb_to_linear(encoded: f32) -> f32 {
     if encoded <= 0.040_45 {
         encoded / 12.92
     } else {
@@ -99,13 +146,16 @@ pub(crate) fn srgb8_to_linear(value: u8) -> f32 {
 }
 
 pub(crate) fn linear_to_srgb8(value: f32) -> u8 {
+    (linear_to_srgb(value) * 255.0).round() as u8
+}
+
+pub(crate) fn linear_to_srgb(value: f32) -> f32 {
     let value = value.clamp(0.0, 1.0);
-    let encoded = if value <= 0.003_130_8 {
+    if value <= 0.003_130_8 {
         value * 12.92
     } else {
         1.055 * value.powf(1.0 / 2.4) - 0.055
-    };
-    (encoded * 255.0).round() as u8
+    }
 }
 
 pub(crate) fn srgb_to_linear_table() -> [f32; 256] {
@@ -153,6 +203,24 @@ mod tests {
                 assert!(close(*a, b, 1e-4), "{rgb:?} {back:?}");
             }
         }
+    }
+
+    #[test]
+    fn approximate_cube_root_is_close() {
+        let cube_root = CubeRoot::new();
+        for step in -2000..=2000 {
+            let value = step as f32 / 1000.0;
+            let exact = value.cbrt();
+            assert!(
+                close(cube_root.of(value), exact, 2e-5 + exact.abs() * 2e-5),
+                "{value}"
+            );
+        }
+        for value in [1e-30f32, 3e-7, 0.0001, 7.5, 1e12] {
+            let ratio = cube_root.of(value) / value.cbrt();
+            assert!(close(ratio, 1.0, 2e-5), "{value}");
+        }
+        assert_eq!(cube_root.of(0.0), 0.0);
     }
 
     #[test]

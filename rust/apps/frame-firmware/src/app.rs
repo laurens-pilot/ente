@@ -2,7 +2,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use ente_frame::image::{Rendered, render_jpeg};
+use ente_frame::image::Rendered;
 use ente_frame::panel::Frame;
 use ente_frame::{
     Client, Library, LocalTime, Pairing, PairingStatus, PanelProfile, Photo, Picker,
@@ -12,6 +12,7 @@ use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
 use log::{error, info, warn};
 
 use crate::board::Board;
+use crate::memory::Memory;
 use crate::network;
 use crate::store::Store;
 use crate::transport::EspTransport;
@@ -144,6 +145,14 @@ impl App {
     }
 
     fn show_photos(&mut self, pairing: &Pairing) {
+        info!(
+            "Original JPEGs are {}",
+            if originals_enabled() {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
         match self.client.album_name(pairing) {
             Ok(name) => info!("Showing album \"{name}\""),
             Err(failure) => warn!("Reading the album name failed: {failure}"),
@@ -226,23 +235,28 @@ impl App {
     }
 
     fn render(&mut self, pairing: &Pairing, photo: &Photo) -> Result<Rendered> {
-        let started = Instant::now();
-        let jpeg = self.client.thumbnail(pairing, photo)?;
+        let start = Memory::now();
+        let shown = self
+            .client
+            .render_photo(pairing, photo, &self.profile, originals_enabled())?;
+        if let Some(failure) = &shown.fallback {
+            warn!(
+                "The original of file {} could not be used, showing its thumbnail: {failure}",
+                photo.id
+            );
+        }
         info!(
-            "Fetched file {} ({} bytes) in {} ms",
+            "File {} {:?} {}x{}: fetched in {} ms, rendered in {} ms; {}; {}",
             photo.id,
-            jpeg.len(),
-            started.elapsed().as_millis()
+            shown.source,
+            shown.rendered.source_width,
+            shown.rendered.source_height,
+            shown.fetched_in.as_millis(),
+            shown.rendered_in.as_millis(),
+            Memory::now().peak_since(&start),
+            Memory::now()
         );
-        let started = Instant::now();
-        let rendered = render_jpeg(&jpeg, &self.profile)?;
-        info!(
-            "Rendered a {}x{} thumbnail in {} ms",
-            rendered.source_width,
-            rendered.source_height,
-            started.elapsed().as_millis()
-        );
-        Ok(rendered)
+        Ok(shown.rendered)
     }
 
     fn show(&mut self, frame: &Frame) {
@@ -277,6 +291,10 @@ impl App {
             warn!("Wi-Fi reconnect failed: {failure:#}");
         }
     }
+}
+
+fn originals_enabled() -> bool {
+    option_env!("FRAME_ORIGINALS") == Some("1")
 }
 
 fn is_unpaired(failure: &anyhow::Error) -> bool {

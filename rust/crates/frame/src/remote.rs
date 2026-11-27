@@ -9,7 +9,7 @@ use serde::{
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 
-use crate::{Error, Kind, Library, Photo, Result};
+use crate::{Error, Kind, Library, Photo, Result, library::Original};
 
 const DELETED_METADATA: &str = "-";
 
@@ -26,6 +26,10 @@ pub(crate) struct RemoteFile {
     #[serde(default)]
     thumbnail: Attributes,
     #[serde(default)]
+    file: Attributes,
+    #[serde(default)]
+    info: Option<Info>,
+    #[serde(default)]
     is_deleted: bool,
     updation_time: i64,
     pub_magic_metadata: Option<MagicMetadata>,
@@ -40,6 +44,12 @@ struct Attributes {
     decryption_header: String,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Info {
+    file_size: Option<u64>,
+}
+
 #[derive(Deserialize)]
 struct MagicMetadata {
     data: String,
@@ -51,6 +61,7 @@ struct MagicMetadata {
 struct Metadata {
     file_type: Option<i64>,
     creation_time: Option<i64>,
+    title: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -171,6 +182,15 @@ impl RemoteFile {
         photo.utc_offset_minutes = public.offset_time.as_deref().and_then(parse_offset);
         photo.width = public.w.filter(|&w| w > 0);
         photo.height = public.h.filter(|&h| h > 0);
+        let header_is_valid = b64::decode(&self.file.decryption_header)
+            .is_ok_and(|header| Header::try_from_slice(&header).is_ok());
+        photo.original = header_is_valid.then(|| {
+            Original::new(
+                self.file.decryption_header.clone(),
+                self.info.as_ref().and_then(|info| info.file_size),
+                metadata.title.as_deref(),
+            )
+        });
         Ok(Entry::Photo(photo))
     }
 }
@@ -419,6 +439,10 @@ pub(crate) mod tests {
         assert_eq!(photo.kind, Kind::Image);
         assert_eq!((photo.width, photo.height), (Some(3000), Some(4000)));
         assert_eq!(photo.utc_offset_minutes, Some(330));
+        let original = photo.original.as_ref().unwrap();
+        assert_eq!(original.size, Some(100));
+        assert_eq!(original.extension.as_deref(), Some("jpg"));
+        assert_eq!(original.header().unwrap().as_bytes(), &[1; 24]);
         assert_eq!(photo.taken_at_micros, 1_700_000_000_000_000);
         assert_eq!(library.photo(2).unwrap().kind, Kind::LivePhoto);
         assert!(library.photo(3).is_none());

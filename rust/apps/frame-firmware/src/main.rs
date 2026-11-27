@@ -1,5 +1,8 @@
 mod app;
+#[cfg(feature = "bench")]
+mod bench;
 mod board;
+mod memory;
 mod network;
 mod panel;
 mod pattern;
@@ -50,6 +53,9 @@ fn main() -> Result<()> {
         info!("Button held at boot: showing the test pattern");
         show_test_pattern(&mut board);
     }
+
+    #[cfg(feature = "bench")]
+    bench::run(&mut board, &profile);
 
     let Some(credentials) = WifiCredentials::from_build() else {
         warn!("No Wi-Fi configured; set FRAME_WIFI_SSID and FRAME_WIFI_PASSWORD at build time");

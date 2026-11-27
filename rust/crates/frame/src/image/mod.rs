@@ -1,18 +1,27 @@
+mod cube;
 mod decode;
 mod dither;
 mod exif;
 mod gamut;
+mod mixing;
+mod options;
+mod original;
 mod resample;
 mod source;
 mod tone;
 
 pub use decode::{DecodedImage, MAX_DECODED_PIXELS, decode_jpeg};
+pub use options::{Filter, GamutMapping, Halftone, InkChoice, Precision, RenderOptions};
+pub use original::{
+    Canvas, JpegError, MAX_ORIGINAL_DIMENSION, MAX_ORIGINAL_PIXELS, decode_original,
+};
 pub use source::{ExifOrientation, Generated, Oriented, RowSource};
 
 use crate::panel::{Frame, PanelProfile};
+use cube::ColourCube;
 use dither::Ditherer;
 use gamut::Gamut;
-use resample::{Resampler, Span};
+use resample::{Kernel, Resampler, Span};
 use tone::ToneMap;
 
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +34,8 @@ pub enum ImageError {
     Empty,
     #[error("a row outside the source was requested")]
     RowOutOfBounds,
+    #[error(transparent)]
+    Jpeg(#[from] JpegError),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,11 +77,16 @@ pub fn render_jpeg(bytes: &[u8], profile: &PanelProfile) -> Result<Rendered, Ima
 }
 
 pub fn render(source: &mut dyn RowSource, profile: &PanelProfile) -> Result<Frame, ImageError> {
-    let white = profile
-        .index_of(crate::panel::Ink::White)
-        .map_or(0, |index| profile.code(index));
-    let mut frame = Frame::new(profile, white);
-    render_into(source, profile, &mut frame, Rect::full(profile))?;
+    render_with(source, profile, &RenderOptions::for_profile(profile))
+}
+
+pub fn render_with(
+    source: &mut dyn RowSource,
+    profile: &PanelProfile,
+    options: &RenderOptions,
+) -> Result<Frame, ImageError> {
+    let mut frame = blank_frame(profile);
+    render_into_with(source, profile, &mut frame, Rect::full(profile), options)?;
     Ok(frame)
 }
 
@@ -80,8 +96,47 @@ pub fn render_into(
     frame: &mut Frame,
     region: Rect,
 ) -> Result<(), ImageError> {
-    let mut pipeline = Pipeline::new(source, profile, region)?;
-    pipeline.run(source, profile, frame, region)
+    render_into_with(
+        source,
+        profile,
+        frame,
+        region,
+        &RenderOptions::for_profile(profile),
+    )
+}
+
+pub fn render_into_with(
+    source: &mut dyn RowSource,
+    profile: &PanelProfile,
+    frame: &mut Frame,
+    region: Rect,
+    options: &RenderOptions,
+) -> Result<(), ImageError> {
+    let mut pipeline = Pipeline::new(source, profile, region, options)?;
+    pipeline.run(source, profile, frame, region, &mut |_, _| {})
+}
+
+pub fn render_with_target(
+    source: &mut dyn RowSource,
+    profile: &PanelProfile,
+    options: &RenderOptions,
+) -> Result<(Frame, Vec<f32>), ImageError> {
+    let mut frame = blank_frame(profile);
+    let region = Rect::full(profile);
+    let mut target = vec![0.0; region.width as usize * region.height as usize * 3];
+    let row_floats = region.width as usize * 3;
+    let mut pipeline = Pipeline::new(source, profile, region, options)?;
+    pipeline.run(source, profile, &mut frame, region, &mut |y, row| {
+        target[y as usize * row_floats..(y as usize + 1) * row_floats].copy_from_slice(row);
+    })?;
+    Ok((frame, target))
+}
+
+fn blank_frame(profile: &PanelProfile) -> Frame {
+    let white = profile
+        .index_of(crate::panel::Ink::White)
+        .map_or(0, |index| profile.code(index));
+    Frame::new(profile, white)
 }
 
 pub(crate) fn centre_crop(
@@ -119,10 +174,40 @@ pub(crate) fn centre_crop(
     }
 }
 
+enum Colour {
+    Exact(ToneMap, Gamut),
+    Table(ColourCube),
+}
+
+impl Colour {
+    fn new(profile: &PanelProfile, options: &RenderOptions) -> Self {
+        let palette = profile.adapted_palette();
+        let (tone, gamut) = (ToneMap::new(palette), Gamut::new(palette, options.gamut));
+        match options.precision {
+            Precision::Exact => Self::Exact(tone, gamut),
+            Precision::Table(size) => Self::Table(ColourCube::new(size, |rgb| {
+                let mut pixel = rgb;
+                tone.apply(&mut pixel);
+                gamut.map(&mut pixel);
+                pixel
+            })),
+        }
+    }
+
+    fn apply(&self, pixel: &mut [f32]) {
+        match self {
+            Self::Exact(tone, gamut) => {
+                tone.apply(pixel);
+                gamut.map(pixel);
+            }
+            Self::Table(cube) => cube.apply(pixel),
+        }
+    }
+}
+
 pub(crate) struct Pipeline {
     resampler: Resampler,
-    tone: ToneMap,
-    gamut: Gamut,
+    colour: Colour,
     ditherer: Ditherer,
     pixels: Vec<f32>,
     indices: Vec<u8>,
@@ -133,17 +218,21 @@ impl Pipeline {
         source: &dyn RowSource,
         profile: &PanelProfile,
         region: Rect,
+        options: &RenderOptions,
     ) -> Result<Self, ImageError> {
         let (width, height) = (source.width(), source.height());
         if width == 0 || height == 0 || region.width == 0 || region.height == 0 {
             return Err(ImageError::Empty);
         }
         let crop = centre_crop(width, height, region.width, region.height);
+        let kernel = Kernel {
+            filter: options.filter,
+            sharpen: f64::from(options.sharpen),
+        };
         Ok(Self {
-            resampler: Resampler::new(width, height, crop, region.width, region.height),
-            tone: ToneMap::new(profile.adapted_palette()),
-            gamut: Gamut::new(profile.adapted_palette()),
-            ditherer: Ditherer::new(profile.adapted_palette(), region.width),
+            resampler: Resampler::new(width, height, crop, (region.width, region.height), kernel),
+            colour: Colour::new(profile, options),
+            ditherer: Ditherer::new(profile.adapted_palette(), region.width, *options),
             pixels: vec![0.0; region.width as usize * 3],
             indices: vec![0; region.width as usize],
         })
@@ -155,13 +244,14 @@ impl Pipeline {
         profile: &PanelProfile,
         frame: &mut Frame,
         region: Rect,
+        inspect: &mut dyn FnMut(u32, &[f32]),
     ) -> Result<(), ImageError> {
         for y in 0..region.height {
             self.resampler.row(y, source, &mut self.pixels)?;
             for pixel in self.pixels.as_chunks_mut::<3>().0 {
-                self.tone.apply(pixel);
-                self.gamut.map(pixel);
+                self.colour.apply(pixel);
             }
+            inspect(y, &self.pixels);
             self.ditherer.dither_row(&self.pixels, &mut self.indices);
             for (x, &index) in self.indices.iter().enumerate() {
                 frame.set(

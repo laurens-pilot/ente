@@ -1,7 +1,7 @@
-use super::{ImageError, RowSource};
+use super::{Filter, ImageError, RowSource};
 use crate::color::srgb_to_linear_table;
 
-const SUPPORT: f64 = 2.0;
+const SHARPEN_SPACING: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Span {
@@ -15,11 +15,50 @@ struct Axis {
     weights: Vec<f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Kernel {
+    pub(crate) filter: Filter,
+    pub(crate) sharpen: f64,
+}
+
+impl Kernel {
+    fn support(self) -> f64 {
+        let base = match self.filter {
+            Filter::Mitchell | Filter::CatmullRom => 2.0,
+            Filter::Lanczos3 => 3.0,
+        };
+        if self.sharpen > 0.0 {
+            base + SHARPEN_SPACING
+        } else {
+            base
+        }
+    }
+
+    fn weight(self, x: f64) -> f64 {
+        let base = self.base(x);
+        if self.sharpen <= 0.0 {
+            return base;
+        }
+        let blurred = 0.25 * self.base(x - SHARPEN_SPACING)
+            + 0.5 * base
+            + 0.25 * self.base(x + SHARPEN_SPACING);
+        base + self.sharpen * (base - blurred)
+    }
+
+    fn base(self, x: f64) -> f64 {
+        match self.filter {
+            Filter::Mitchell => cubic(x, 1.0 / 3.0, 1.0 / 3.0),
+            Filter::CatmullRom => cubic(x, 0.0, 0.5),
+            Filter::Lanczos3 => lanczos(x, 3.0),
+        }
+    }
+}
+
 impl Axis {
-    fn new(span: Span, source_length: u32, target_length: u32) -> Self {
+    fn new(span: Span, source_length: u32, target_length: u32, kernel: Kernel) -> Self {
         let scale = span.length / f64::from(target_length);
         let filter_scale = scale.max(1.0);
-        let radius = SUPPORT * filter_scale;
+        let radius = kernel.support() * filter_scale;
         let taps = (2.0 * radius).ceil() as usize + 1;
         let last = i64::from(source_length) - 1;
         let mut indices = Vec::with_capacity(taps * target_length as usize);
@@ -32,7 +71,7 @@ impl Axis {
             for tap in 0..taps as i64 {
                 let index = first + tap;
                 let distance = (index as f64 + 0.5 - center) / filter_scale;
-                row.push((index.clamp(0, last) as u32, mitchell(distance)));
+                row.push((index.clamp(0, last) as u32, kernel.weight(distance)));
             }
             let total: f64 = row.iter().map(|(_, weight)| weight).sum();
             for &(index, weight) in &row {
@@ -64,23 +103,38 @@ impl Axis {
     }
 }
 
-fn mitchell(x: f64) -> f64 {
-    const B: f64 = 1.0 / 3.0;
-    const C: f64 = 1.0 / 3.0;
+fn cubic(x: f64, b: f64, c: f64) -> f64 {
     let x = x.abs();
     let value = if x < 1.0 {
-        (12.0 - 9.0 * B - 6.0 * C) * x * x * x
-            + (-18.0 + 12.0 * B + 6.0 * C) * x * x
-            + (6.0 - 2.0 * B)
+        (12.0 - 9.0 * b - 6.0 * c) * x * x * x
+            + (-18.0 + 12.0 * b + 6.0 * c) * x * x
+            + (6.0 - 2.0 * b)
     } else if x < 2.0 {
-        (-B - 6.0 * C) * x * x * x
-            + (6.0 * B + 30.0 * C) * x * x
-            + (-12.0 * B - 48.0 * C) * x
-            + (8.0 * B + 24.0 * C)
+        (-b - 6.0 * c) * x * x * x
+            + (6.0 * b + 30.0 * c) * x * x
+            + (-12.0 * b - 48.0 * c) * x
+            + (8.0 * b + 24.0 * c)
     } else {
         0.0
     };
     value / 6.0
+}
+
+fn lanczos(x: f64, lobes: f64) -> f64 {
+    if x.abs() >= lobes {
+        0.0
+    } else {
+        sinc(x) * sinc(x / lobes)
+    }
+}
+
+fn sinc(x: f64) -> f64 {
+    if x.abs() < 1e-9 {
+        1.0
+    } else {
+        let angle = std::f64::consts::PI * x;
+        angle.sin() / angle
+    }
 }
 
 pub(crate) struct Resampler {
@@ -100,11 +154,12 @@ impl Resampler {
         source_width: u32,
         source_height: u32,
         crop: (Span, Span),
-        target_width: u32,
-        target_height: u32,
+        target: (u32, u32),
+        kernel: Kernel,
     ) -> Self {
-        let horizontal = Axis::new(crop.0, source_width, target_width);
-        let vertical = Axis::new(crop.1, source_height, target_height);
+        let (target_width, target_height) = target;
+        let horizontal = Axis::new(crop.0, source_width, target_width, kernel);
+        let vertical = Axis::new(crop.1, source_height, target_height, kernel);
         let low = horizontal.indices.iter().copied().min().unwrap_or(0);
         let high = horizontal.indices.iter().copied().max().unwrap_or(0);
         let ring_rows = vertical.taps;
@@ -174,6 +229,11 @@ mod tests {
     use super::*;
     use crate::image::source::Generated;
 
+    const MITCHELL: Kernel = Kernel {
+        filter: Filter::Mitchell,
+        sharpen: 0.0,
+    };
+
     fn full(length: u32) -> Span {
         Span {
             start: 0.0,
@@ -187,7 +247,13 @@ mod tests {
         width: u32,
         height: u32,
     ) -> Vec<Vec<f32>> {
-        let mut resampler = Resampler::new(source.width(), source.height(), crop, width, height);
+        let mut resampler = Resampler::new(
+            source.width(),
+            source.height(),
+            crop,
+            (width, height),
+            MITCHELL,
+        );
         (0..height)
             .map(|y| {
                 let mut row = vec![0.0; width as usize * 3];
@@ -199,11 +265,16 @@ mod tests {
 
     #[test]
     fn weights_are_normalised() {
-        for (source, target) in [(10, 31), (31, 10), (720, 1200), (4000, 1200)] {
-            let axis = Axis::new(full(source), source, target);
-            for index in 0..target as usize {
-                let total: f32 = axis.taps(index).map(|(_, weight)| weight).sum();
-                assert!((total - 1.0).abs() < 1e-5);
+        for filter in [Filter::Mitchell, Filter::CatmullRom, Filter::Lanczos3] {
+            for sharpen in [0.0, 0.8] {
+                let kernel = Kernel { filter, sharpen };
+                for (source, target) in [(10, 31), (31, 10), (720, 1200), (4000, 1200)] {
+                    let axis = Axis::new(full(source), source, target, kernel);
+                    for index in 0..target as usize {
+                        let total: f32 = axis.taps(index).map(|(_, weight)| weight).sum();
+                        assert!((total - 1.0).abs() < 1e-5);
+                    }
+                }
             }
         }
     }

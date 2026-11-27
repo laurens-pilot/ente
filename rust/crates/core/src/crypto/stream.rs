@@ -10,6 +10,10 @@ use std::io::{Read, Write};
 
 use crate::crypto::{Error, Header, Key, Result};
 
+mod unverified;
+
+pub use unverified::UnverifiedReader;
+
 // The typed Key/Header sizes must match the upstream secretstream sizes; the
 // conversions below rely on it.
 const _: () = assert!(Key::BYTES == UpstreamKey::BYTES);

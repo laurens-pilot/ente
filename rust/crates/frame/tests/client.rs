@@ -5,11 +5,11 @@ mod http;
 
 use ente_core::{
     b64,
-    crypto::{Key, blob, secretbox},
+    crypto::{Key, blob, secretbox, stream},
 };
 use ente_frame::{
     Client, Error, Kind, Library, LocalTime, Pairing, PairingStatus, Panel, Picker,
-    ReceiverCredentials, image::render_jpeg,
+    ReceiverCredentials, Source, image::render_jpeg,
 };
 use http::BlockingTransport;
 use jpeg_encoder::{ColorType, Encoder};
@@ -52,32 +52,50 @@ impl Album {
         updation_time: i64,
         thumbnail: &[u8],
     ) -> (Value, Vec<u8>) {
+        let (entry, thumbnail, _) =
+            self.file_with_original(id, file_type, updation_time, "a.jpg", thumbnail, b"");
+        (entry, thumbnail)
+    }
+
+    fn file_with_original(
+        &self,
+        id: i64,
+        file_type: i64,
+        updation_time: i64,
+        title: &str,
+        thumbnail: &[u8],
+        original: &[u8],
+    ) -> (Value, Vec<u8>, Vec<u8>) {
         let file_key = Key::generate();
         let encrypted_key = secretbox::encrypt(file_key.as_bytes(), &self.key);
         let metadata = blob::encrypt(
-            json!({ "fileType": file_type, "creationTime": 1_600_000_000_000_000i64, "title": "a.jpg" })
+            json!({ "fileType": file_type, "creationTime": 1_600_000_000_000_000i64, "title": title })
                 .to_string()
                 .as_bytes(),
             &file_key,
         )
         .unwrap();
         let thumbnail = blob::encrypt(thumbnail, &file_key).unwrap();
+        let mut encrypted_original = Vec::new();
+        let original_header =
+            stream::encrypt_file(&mut &original[..], &mut encrypted_original, &file_key).unwrap();
         let entry = json!({
             "id": id,
             "ownerID": 1,
             "collectionID": 42,
             "encryptedKey": b64::encode(&encrypted_key.encrypted_data),
             "keyDecryptionNonce": b64::encode(encrypted_key.nonce.as_bytes()),
-            "file": { "decryptionHeader": b64::encode(&[0; 24]) },
+            "file": { "decryptionHeader": b64::encode(original_header.as_bytes()) },
             "thumbnail": { "decryptionHeader": b64::encode(thumbnail.decryption_header.as_bytes()) },
             "metadata": {
                 "encryptedData": b64::encode(&metadata.encrypted_data),
                 "decryptionHeader": b64::encode(metadata.decryption_header.as_bytes()),
             },
+            "info": { "fileSize": original.len(), "thumbSize": thumbnail.encrypted_data.len() },
             "isDeleted": false,
             "updationTime": updation_time,
         });
-        (entry, thumbnail.encrypted_data)
+        (entry, thumbnail.encrypted_data, encrypted_original)
     }
 }
 
@@ -89,6 +107,10 @@ fn client(server: &ServerGuard) -> Client<BlockingTransport> {
 }
 
 fn jpeg(width: u16, height: u16) -> Vec<u8> {
+    encode(width, height, false)
+}
+
+fn encode(width: u16, height: u16, progressive: bool) -> Vec<u8> {
     let rgb: Vec<u8> = (0..u32::from(width) * u32::from(height))
         .flat_map(|index| {
             let x = (index % u32::from(width)) as u8;
@@ -96,10 +118,76 @@ fn jpeg(width: u16, height: u16) -> Vec<u8> {
         })
         .collect();
     let mut bytes = Vec::new();
-    Encoder::new(&mut bytes, 50)
-        .encode(&rgb, width, height, ColorType::Rgb)
-        .unwrap();
+    let mut encoder = Encoder::new(&mut bytes, 50);
+    encoder.set_progressive(progressive);
+    encoder.encode(&rgb, width, height, ColorType::Rgb).unwrap();
     bytes
+}
+
+struct OriginalCase {
+    server: ServerGuard,
+    album: Album,
+    library: Library,
+    download: mockito::Mock,
+    thumbnail: mockito::Mock,
+}
+
+impl OriginalCase {
+    fn new(title: &str, original: &[u8], tamper: Option<usize>) -> Self {
+        let mut server = Server::new();
+        let album = Album::new();
+        let (entry, thumbnail, mut encrypted) =
+            album.file_with_original(7, 0, 5, title, &jpeg(96, 128), original);
+        if let Some(position) = tamper {
+            encrypted[position] ^= 0x01;
+        }
+        server
+            .mock("GET", "/cast/diff")
+            .match_query(Matcher::Any)
+            .with_body(json!({ "diff": [entry], "hasMore": false }).to_string())
+            .create();
+        let download = server
+            .mock("GET", "/cast/files/download/v3/7")
+            .match_header(TOKEN_HEADER, album.token.as_str())
+            .with_body(
+                json!({ "url": format!("{}/originals/7?sig=abc", server.url()) }).to_string(),
+            )
+            .create();
+        server
+            .mock("GET", "/originals/7")
+            .match_query(Matcher::UrlEncoded("sig".into(), "abc".into()))
+            .match_header(TOKEN_HEADER, Matcher::Missing)
+            .with_body(encrypted)
+            .create();
+        server
+            .mock("GET", "/cast/files/thumbnail/v3/7")
+            .with_body(json!({ "url": format!("{}/thumbnails/7", server.url()) }).to_string())
+            .create();
+        let thumbnail = server
+            .mock("GET", "/thumbnails/7")
+            .match_header(TOKEN_HEADER, Matcher::Missing)
+            .with_body(thumbnail)
+            .create();
+        let mut library = Library::default();
+        client(&server).sync(&album.pairing, &mut library).unwrap();
+        Self {
+            server,
+            album,
+            library,
+            download,
+            thumbnail,
+        }
+    }
+
+    fn render(&self, originals: bool) -> ente_frame::Result<ente_frame::Shown> {
+        let photo = self.library.photo(7).unwrap();
+        client(&self.server).render_photo(
+            &self.album.pairing,
+            photo,
+            &Panel::Spectra6In13_3.profile(),
+            originals,
+        )
+    }
 }
 
 #[test]
@@ -447,4 +535,80 @@ fn end_to_end_slice_renders_a_picked_photo() {
     shown.sort_unstable();
     assert_eq!(shown, [1, 2, 3]);
     assert!(library.photos().all(|photo| photo.orientation().is_some()));
+}
+
+#[test]
+fn renders_originals_without_leaking_the_token() {
+    let case = OriginalCase::new("IMG_0007.JPG", &jpeg(600, 800), None);
+    let shown = case.render(true).unwrap();
+    assert_eq!(shown.source, Source::Original);
+    assert!(shown.fallback.is_none());
+    assert_eq!(
+        (shown.rendered.source_width, shown.rendered.source_height),
+        (600, 800)
+    );
+    assert_eq!(shown.rendered.frame.bytes.len(), 960_000);
+    case.download.assert();
+    case.thumbnail.expect(0).assert();
+}
+
+#[test]
+fn falls_back_to_the_thumbnail_when_the_original_fails() {
+    let image = jpeg(600, 800);
+    let mut trailing = image.clone();
+    trailing.resize(stream::ENCRYPTION_CHUNK_SIZE + 4096, 0);
+    let chunk = stream::DECRYPTION_CHUNK_SIZE;
+    for (name, original, tamper) in [
+        ("progressive", encode(600, 800, true), None),
+        ("not a jpeg", b"\0\0\0\x18ftypheic".to_vec(), None),
+        ("tampered image", image.clone(), Some(300)),
+        ("tampered trailer", trailing.clone(), Some(chunk + 100)),
+        ("tampered chunk tag", trailing.clone(), Some(chunk)),
+        ("truncated", image[..image.len() / 2].to_vec(), None),
+    ] {
+        let case = OriginalCase::new("IMG_0007.JPG", &original, tamper);
+        let shown = case.render(true).unwrap();
+        assert_eq!(shown.source, Source::Thumbnail, "{name}");
+        assert!(shown.fallback.is_some(), "{name}");
+        assert_eq!(
+            (shown.rendered.source_width, shown.rendered.source_height),
+            (96, 128),
+            "{name}"
+        );
+        case.thumbnail.assert();
+    }
+    let intact = OriginalCase::new("IMG_0007.JPG", &trailing, None);
+    assert_eq!(intact.render(true).unwrap().source, Source::Original);
+}
+
+#[test]
+fn skips_originals_that_are_not_worth_fetching() {
+    for (title, originals) in [("IMG_0007.HEIC", true), ("IMG_0007.JPG", false)] {
+        let case = OriginalCase::new(title, &jpeg(600, 800), None);
+        let shown = case.render(originals).unwrap();
+        assert_eq!(shown.source, Source::Thumbnail, "{title}");
+        assert!(shown.fallback.is_none(), "{title}");
+        case.download.expect(0).assert();
+    }
+}
+
+#[test]
+fn storage_and_token_failures_while_fetching_an_original() {
+    let mut case = OriginalCase::new("IMG_0007.JPG", &jpeg(600, 800), None);
+    case.download.remove();
+    let revoked = case
+        .server
+        .mock("GET", "/cast/files/download/v3/7")
+        .with_status(401)
+        .with_body(r#"{"error":"invalid token"}"#)
+        .create();
+    assert!(case.render(true).unwrap_err().is_unpaired());
+    revoked.remove();
+    case.server
+        .mock("GET", "/cast/files/download/v3/7")
+        .with_status(503)
+        .create();
+    let shown = case.render(true).unwrap();
+    assert_eq!(shown.source, Source::Thumbnail);
+    assert!(matches!(shown.fallback, Some(Error::Status(503))));
 }

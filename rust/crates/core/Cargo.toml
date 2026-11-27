@@ -10,6 +10,7 @@ http = ["dep:bytes", "dep:futures-core", "dep:gloo-timers", "dep:reqwest", "dep:
 argon2.workspace = true
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 blake2b_simd = "1.0.5"
+chacha20 = "0.9.1"
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 crypto_secretbox = { version = "0.1.0", default-features = false, features = ["alloc", "salsa20"] }
 crypto_secretstream = "=0.2.0"
@@ -18,6 +19,7 @@ hmac.workspace = true
 hpke = { version = "0.15.1", default-features = false, features = ["alloc", "chacha", "getrandom", "mlkem", "x25519"] }
 log.workspace = true
 md-5.workspace = true
+poly1305 = "0.8.0"
 rand_core_06 = { package = "rand_core", version = "0.6.0", features = ["getrandom"] }
 reqwest = { workspace = true, optional = true, features = ["http2", "charset", "system-proxy", "json", "rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
 salsa20 = "0.10.0"

@@ -13,10 +13,10 @@ mod secret;
 pub mod swatch;
 pub mod transport;
 
-pub use client::{Client, DEFAULT_ENDPOINT, SyncSummary};
+pub use client::{Client, DEFAULT_ENDPOINT, Shown, Source, SyncSummary};
 pub use ente_cast::ReceiverCredentials;
 pub use error::{Error, Result};
-pub use library::{Counts, Kind, Library, Photo};
+pub use library::{Counts, Kind, Library, MAX_ORIGINAL_BYTES, Original, Photo};
 pub use pairing::{PAIRING_CODE_LIFETIME_SECONDS, Pairing, PairingStatus};
 pub use panel::{Orientation, Panel, PanelProfile, Rotation};
 pub use picker::Picker;

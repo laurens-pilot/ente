@@ -794,6 +794,7 @@ dependencies = [
  "argon2",
  "base64",
  "blake2b_simd",
+ "chacha20 0.9.1",
  "chacha20poly1305",
  "crypto_secretbox",
  "crypto_secretstream",
@@ -802,6 +803,7 @@ dependencies = [
  "hpke",
  "log",
  "md-5",
+ "poly1305 0.8.0",
  "rand_core 0.6.4",
  "salsa20",
  "serde",
@@ -837,8 +839,10 @@ dependencies = [
  "ente-core",
  "ente-frame",
  "esp-idf-svc",
+ "jpeg-encoder",
  "log",
  "serde_json",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1293,6 +1297,12 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"

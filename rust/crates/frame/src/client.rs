@@ -1,14 +1,19 @@
-use std::io::{BufReader, Read};
+use std::{
+    io::{BufReader, Read},
+    time::{Duration, Instant},
+};
 
 use ente_cast::ReceiverCredentials;
 use ente_core::{
     b64,
-    crypto::{Nonce, secretbox},
+    crypto::{Nonce, secretbox, stream},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
-    Error, Library, Pairing, PairingStatus, Photo, Result,
+    Error, Library, Pairing, PairingStatus, PanelProfile, Photo, Result,
+    image::{ImageError, Rendered, decode_original, render, render_jpeg},
+    library::MAX_ORIGINAL_BYTES,
     remote::{apply_page, decrypt_stream},
     transport::{Method, Request, Response, Transport},
 };
@@ -30,6 +35,21 @@ pub struct SyncSummary {
     pub skipped: usize,
     pub removed: usize,
     pub invalid: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Source {
+    Original,
+    Thumbnail,
+}
+
+#[derive(Debug)]
+pub struct Shown {
+    pub rendered: Rendered,
+    pub source: Source,
+    pub fallback: Option<Error>,
+    pub fetched_in: Duration,
+    pub rendered_in: Duration,
 }
 
 pub struct Client<T> {
@@ -173,11 +193,98 @@ impl<T: Transport> Client<T> {
         decrypt_stream(&encrypted, &photo.thumbnail_header()?, &photo.file_key()?)
     }
 
-    fn encrypted_thumbnail(&mut self, pairing: &Pairing, id: i64) -> Result<Vec<u8>> {
-        #[derive(Deserialize)]
-        struct SignedUrl {
-            url: String,
+    pub fn render_photo(
+        &mut self,
+        pairing: &Pairing,
+        photo: &Photo,
+        profile: &PanelProfile,
+        originals: bool,
+    ) -> Result<Shown> {
+        let fallback = if originals && photo.wants_original(profile) {
+            match self.render_original(pairing, photo, profile) {
+                Ok(shown) => return Ok(shown),
+                Err(error) if error.is_unpaired() => return Err(error),
+                Err(error) => Some(error),
+            }
+        } else {
+            None
+        };
+        let started = Instant::now();
+        let jpeg = self.thumbnail(pairing, photo)?;
+        let fetched_in = started.elapsed();
+        let started = Instant::now();
+        let rendered = render_jpeg(&jpeg, profile)?;
+        Ok(Shown {
+            rendered,
+            source: Source::Thumbnail,
+            fallback,
+            fetched_in,
+            rendered_in: started.elapsed(),
+        })
+    }
+
+    fn render_original(
+        &mut self,
+        pairing: &Pairing,
+        photo: &Photo,
+        profile: &PanelProfile,
+    ) -> Result<Shown> {
+        let started = Instant::now();
+        let mut canvas = self.original(pairing, photo, |body| {
+            decode_original(body, profile.width, profile.height)
+        })?;
+        let fetched_in = started.elapsed();
+        let started = Instant::now();
+        let frame = render(&mut canvas, profile)?;
+        let (source_width, source_height) = canvas.source_size();
+        Ok(Shown {
+            rendered: Rendered {
+                frame,
+                source_width,
+                source_height,
+            },
+            source: Source::Original,
+            fallback: None,
+            fetched_in,
+            rendered_in: started.elapsed(),
+        })
+    }
+
+    pub fn original<V>(
+        &mut self,
+        pairing: &Pairing,
+        photo: &Photo,
+        decode: impl FnOnce(&mut dyn Read) -> std::result::Result<V, ImageError>,
+    ) -> Result<V> {
+        let original = photo
+            .original
+            .as_ref()
+            .ok_or(Error::InvalidResponse("file has no original"))?;
+        let (header, key) = (original.header()?, photo.file_key()?);
+        let url = self.url(&format!("/cast/files/download/v3/{}", photo.id));
+        let response = self.send_authenticated(pairing, &url)?;
+        let object_url = match response.status {
+            200 => read_json::<SignedUrl>(response)?.url,
+            _ => return Err(authenticated_error(response)),
+        };
+        let response = self.transport.send(&Request {
+            method: Method::Get,
+            url: &object_url,
+            headers: &[],
+            body: None,
+        })?;
+        if response.status != 200 {
+            return Err(Error::Status(response.status));
         }
+        let encrypted_limit = stream::estimate_encrypted_size(MAX_ORIGINAL_BYTES as usize) as u64;
+        let body = limited(response, encrypted_limit)?;
+        let mut plaintext = stream::UnverifiedReader::new(&header, &key, body);
+        let decoded = decode(&mut plaintext)?;
+        plaintext.finish()?;
+        Ok(decoded)
+    }
+
+    fn encrypted_thumbnail(&mut self, pairing: &Pairing, id: i64) -> Result<Vec<u8>> {
         let url = self.url(&format!("/cast/files/thumbnail/v3/{id}"));
         let response = self.send_authenticated(pairing, &url)?;
         let object_url = match response.status {
@@ -242,6 +349,11 @@ impl<T: Transport> Client<T> {
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.endpoint)
     }
+}
+
+#[derive(Deserialize)]
+struct SignedUrl {
+    url: String,
 }
 
 fn authenticated_error(response: Response<'_>) -> Error {

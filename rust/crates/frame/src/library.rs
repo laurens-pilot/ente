@@ -4,9 +4,14 @@ use chrono::{Datelike, NaiveDate};
 use ente_core::crypto::{Header, Key};
 use serde::{Deserialize, Serialize};
 
-use crate::{LocalTime, Orientation, Result, schedule::local_date, secret::Secret};
+use crate::{LocalTime, Orientation, PanelProfile, Result, schedule::local_date, secret::Secret};
 
 const ON_THIS_DAY_WINDOW_DAYS: i64 = 3;
+pub const MAX_ORIGINAL_BYTES: u64 = 16 * 1024 * 1024;
+const THUMBNAIL_LONG_SIDE: f64 = 720.0;
+const WORTHWHILE_GAIN: f64 = 1.25;
+const JPEG_EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "jpe"];
+const MAX_EXTENSION_LENGTH: usize = 8;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,8 +49,49 @@ pub struct Photo {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<Original>,
     file_key: Secret,
     thumbnail_header: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Original {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    header: String,
+}
+
+impl Original {
+    pub(crate) fn new(header: String, size: Option<u64>, title: Option<&str>) -> Self {
+        let extension = title
+            .and_then(|title| title.rsplit_once('.'))
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .filter(|extension| {
+                extension.len() <= MAX_EXTENSION_LENGTH
+                    && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            });
+        Self {
+            size,
+            extension,
+            header,
+        }
+    }
+
+    pub fn may_be_jpeg(&self) -> bool {
+        self.extension
+            .as_deref()
+            .is_none_or(|extension| JPEG_EXTENSIONS.contains(&extension))
+    }
+
+    pub(crate) fn header(&self) -> Result<Header> {
+        Ok(Header::try_from_slice(&ente_core::b64::decode(
+            &self.header,
+        )?)?)
+    }
 }
 
 impl Photo {
@@ -63,6 +109,7 @@ impl Photo {
             utc_offset_minutes: None,
             width: None,
             height: None,
+            original: None,
             file_key: Secret::from_key(file_key),
             thumbnail_header,
         }
@@ -70,6 +117,26 @@ impl Photo {
 
     pub fn orientation(&self) -> Option<Orientation> {
         Some(Orientation::of(self.width?, self.height?))
+    }
+
+    pub fn wants_original(&self, profile: &PanelProfile) -> bool {
+        self.kind == Kind::Image
+            && self.original.as_ref().is_some_and(|original| {
+                original.may_be_jpeg()
+                    && original.size.is_none_or(|size| size <= MAX_ORIGINAL_BYTES)
+            })
+            && self.original_gain(profile) >= WORTHWHILE_GAIN
+    }
+
+    fn original_gain(&self, profile: &PanelProfile) -> f64 {
+        let (panel_width, panel_height) = (f64::from(profile.width), f64::from(profile.height));
+        let Some((width, height)) = self.width.zip(self.height) else {
+            return panel_width.max(panel_height) / THUMBNAIL_LONG_SIDE;
+        };
+        let (width, height) = (f64::from(width), f64::from(height));
+        let cover = |width: f64, height: f64| (panel_width / width).max(panel_height / height);
+        let shrink = (THUMBNAIL_LONG_SIDE / width.max(height)).min(1.0);
+        cover(width * shrink, height * shrink) / cover(width, height).max(1.0)
     }
 
     pub(crate) fn file_key(&self) -> Result<Key> {
@@ -207,6 +274,7 @@ impl Library {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::Panel;
     use chrono::{FixedOffset, TimeZone};
 
     pub(crate) fn photo(id: i64, taken_at_micros: i64) -> Photo {
@@ -294,6 +362,57 @@ pub(crate) mod tests {
             library.photo(1).unwrap().orientation(),
             Some(Orientation::Portrait)
         );
+    }
+
+    #[test]
+    fn wants_originals_only_where_they_add_detail() {
+        let tall = Panel::Spectra6In13_3.profile();
+        let wide = Panel::Spectra6In7_3.profile();
+        let mut jpeg = photo(1, 0);
+        jpeg.original = Some(Original::new(
+            String::new(),
+            Some(4 << 20),
+            Some("IMG_1.JPG"),
+        ));
+        assert!(jpeg.wants_original(&tall));
+        assert!(!jpeg.wants_original(&wide));
+        jpeg.width = Some(4032);
+        jpeg.height = Some(3024);
+        assert!(jpeg.wants_original(&tall));
+        assert!(!jpeg.wants_original(&wide));
+        jpeg.width = Some(3024);
+        jpeg.height = Some(4032);
+        assert!(jpeg.wants_original(&wide));
+        jpeg.width = Some(700);
+        jpeg.height = Some(500);
+        assert!(!jpeg.wants_original(&tall));
+
+        let mut heic = photo(2, 0);
+        heic.original = Some(Original::new(
+            String::new(),
+            Some(1 << 20),
+            Some("IMG_2.HEIC"),
+        ));
+        assert!(!heic.wants_original(&tall));
+        let mut untitled = photo(3, 0);
+        untitled.original = Some(Original::new(String::new(), None, None));
+        assert!(untitled.wants_original(&tall));
+        let mut huge = photo(4, 0);
+        huge.original = Some(Original::new(
+            String::new(),
+            Some(MAX_ORIGINAL_BYTES + 1),
+            Some("a.jpeg"),
+        ));
+        assert!(!huge.wants_original(&tall));
+        let mut live = photo(5, 0);
+        live.kind = Kind::LivePhoto;
+        live.original = Some(Original::new(
+            String::new(),
+            Some(1 << 20),
+            Some("IMG_5.JPG"),
+        ));
+        assert!(!live.wants_original(&tall));
+        assert!(!photo(6, 0).wants_original(&tall));
     }
 
     #[test]
