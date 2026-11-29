@@ -52,6 +52,22 @@ fn run(
     Ok(dst.into_vec())
 }
 
+pub(crate) fn resize_luma_bilinear(
+    src_bytes: &[u8],
+    src_size: (i32, i32),
+    width: i32,
+    height: i32,
+) -> OpResult<Vec<u8>> {
+    run(
+        src_bytes,
+        src_size,
+        PixelType::U8,
+        width,
+        height,
+        Interp::Bilinear.alg(false),
+    )
+}
+
 pub(crate) fn resize_u8(
     src: &ImageU8,
     width: i32,

@@ -147,7 +147,6 @@ pub(crate) fn yuv420_to_bgr(
 ) -> Result<ImageU8, String> {
     let (cw, ch) = check_layout(y_plane, u_plane, v_plane, layout)?;
 
-    let y = plane_to_image(y_plane, layout.width, layout.height, layout.y_row_stride, 1)?;
     let u = plane_to_image(
         u_plane,
         cw,
@@ -163,7 +162,13 @@ pub(crate) fn yuv420_to_bgr(
         layout.uv_pixel_stride,
     )?;
 
-    let y = cv::resize_u8(&y, width, height, cv::Interp::Bilinear)?;
+    let source_size = (layout.width, layout.height);
+    let y = if layout.y_row_stride == layout.width && source_size != (width, height) {
+        cv::resize_luma_bilinear(y_plane, source_size, width, height)?
+    } else {
+        let y = plane_to_image(y_plane, layout.width, layout.height, layout.y_row_stride, 1)?;
+        cv::resize_u8(&y, width, height, cv::Interp::Bilinear)?.data
+    };
     let u = cv::resize_u8(&u, width, height, cv::Interp::Bilinear)?;
     let v = cv::resize_u8(&v, width, height, cv::Interp::Bilinear)?;
 
@@ -172,7 +177,7 @@ pub(crate) fn yuv420_to_bgr(
         .as_chunks_mut::<3>()
         .0
         .iter_mut()
-        .zip(y.data.iter().zip(u.data.iter()).zip(v.data.iter()))
+        .zip(y.iter().zip(u.data.iter()).zip(v.data.iter()))
     {
         let (b, g, r) = yuv_to_bgr(y, u, v);
         pixel[0] = b;
@@ -435,23 +440,7 @@ mod tests {
             .map(|_| (rng.next_u8(), rng.next_u8(), rng.next_u8()))
             .collect();
         let pixel = |x: i32, y: i32| samples[(y * width + x) as usize];
-        let (y_tight, u_tight, v_tight) = planes_from_pixels(width, height, pixel);
-
-        let tight = yuv420_to_bgr(
-            &y_tight,
-            &u_tight,
-            &v_tight,
-            PlaneLayout {
-                width,
-                height,
-                y_row_stride: width,
-                uv_row_stride: ceil_half(width),
-                uv_pixel_stride: 1,
-            },
-            width,
-            height,
-        )
-        .expect("tight conversion");
+        let (mut y_tight, u_tight, v_tight) = planes_from_pixels(width, height, pixel);
 
         let (y_stride, uv_stride) = (width + 7, ceil_half(width) + 3);
         let cw = ceil_half(width);
@@ -470,22 +459,40 @@ mod tests {
                 v_pad[(row * uv_stride + col) as usize] = v_tight[(row * cw + col) as usize];
             }
         }
-        let padded = yuv420_to_bgr(
-            &y_pad,
-            &u_pad,
-            &v_pad,
-            PlaneLayout {
-                width,
-                height,
-                y_row_stride: y_stride,
-                uv_row_stride: uv_stride,
-                uv_pixel_stride: 1,
-            },
-            width,
-            height,
-        )
-        .expect("padded conversion");
-        assert_eq!(tight, padded);
+        y_tight.extend_from_slice(&[0xff, 0x00, 0xff]);
+        for (target_width, target_height) in [(width, height), (7, 3), (13, 9)] {
+            let tight = yuv420_to_bgr(
+                &y_tight,
+                &u_tight,
+                &v_tight,
+                PlaneLayout {
+                    width,
+                    height,
+                    y_row_stride: width,
+                    uv_row_stride: cw,
+                    uv_pixel_stride: 1,
+                },
+                target_width,
+                target_height,
+            )
+            .expect("tight conversion");
+            let padded = yuv420_to_bgr(
+                &y_pad,
+                &u_pad,
+                &v_pad,
+                PlaneLayout {
+                    width,
+                    height,
+                    y_row_stride: y_stride,
+                    uv_row_stride: uv_stride,
+                    uv_pixel_stride: 1,
+                },
+                target_width,
+                target_height,
+            )
+            .expect("padded conversion");
+            assert_eq!(tight, padded);
+        }
     }
 
     #[test]
