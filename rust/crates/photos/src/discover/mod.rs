@@ -1,8 +1,10 @@
 mod text_embeddings;
 
-use text_embeddings::{QUERY_EMBEDDINGS, TextEmbedding};
+use text_embeddings::QUERY_EMBEDDINGS;
 
-use crate::ml_store::{ClipQuery, FillState, Index, MlStore, Result, SearchParams};
+use crate::ml_store::{
+    ClipQuery, FillState, Index, MlStore, Result, SearchParams, normalize_text_embedding,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscoverQuery {
@@ -40,21 +42,9 @@ fn clip_query(query: &DiscoverQuery) -> Option<ClipQuery> {
         return None;
     };
     Some(ClipQuery {
-        embedding: unit(embedding),
+        embedding: normalize_text_embedding(embedding),
         minimum_similarity: query.minimum_similarity,
     })
-}
-
-fn unit(embedding: &TextEmbedding) -> Vec<f32> {
-    let norm = embedding
-        .iter()
-        .map(|&value| f32::from(value).powi(2))
-        .sum::<f32>()
-        .sqrt();
-    embedding
-        .iter()
-        .map(|&value| f32::from(value) / norm)
-        .collect()
 }
 
 fn index_matches(store: &MlStore, queries: &[ClipQuery]) -> Result<Option<Vec<Vec<i64>>>> {
@@ -99,9 +89,9 @@ mod tests {
     use std::path::Path;
 
     use super::text_embeddings::QUERY_EMBEDDINGS;
-    use super::{DiscoverQuery, matches, unit};
+    use super::{DiscoverQuery, matches};
     use crate::ml_db::ClipEmbedding;
-    use crate::ml_store::{Index, MlStore};
+    use crate::ml_store::{Index, MlStore, normalize_text_embedding};
 
     fn query(text: &str, minimum_similarity: f64) -> DiscoverQuery {
         DiscoverQuery {
@@ -125,8 +115,8 @@ mod tests {
 
     fn prompt_rows() -> (String, Vec<ClipEmbedding>) {
         let (text, embedding) = &QUERY_EMBEDDINGS[0];
-        let prompt = unit(embedding);
-        let other = unit(&QUERY_EMBEDDINGS[1].1);
+        let prompt = normalize_text_embedding(embedding);
+        let other = normalize_text_embedding(&QUERY_EMBEDDINGS[1].1);
         let overlap: f32 = prompt.iter().zip(&other).map(|(a, b)| a * b).sum();
         let orthogonal = normalized(
             other
@@ -173,7 +163,7 @@ mod tests {
         store.fill_clip_index(false).unwrap();
         store
             .db()
-            .insert_clip_rows(&[clip(4, unit(&QUERY_EMBEDDINGS[0].1))])
+            .insert_clip_rows(&[clip(4, normalize_text_embedding(&QUERY_EMBEDDINGS[0].1))])
             .unwrap();
         let indexed = matches(&store, &queries).unwrap();
 

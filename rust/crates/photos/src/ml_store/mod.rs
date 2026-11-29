@@ -17,6 +17,7 @@ use ente_vecdb::{VecDb, VecDbError};
 use crate::db::{self, Connection};
 use crate::ml_db::MlDb;
 
+pub(crate) use clip_scan::normalize_text_embedding;
 pub use clip_scan::{ClipQuery, ClipSimilarity};
 pub use cluster_averages::MeanSuggestion;
 pub use clustering::{

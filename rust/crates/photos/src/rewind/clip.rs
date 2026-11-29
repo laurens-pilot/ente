@@ -3,12 +3,11 @@ use std::num::NonZeroUsize;
 
 use super::Result;
 use super::library::{Library, YearFile};
-use super::queries::TextEmbedding;
 use super::report::RewindColour;
 use crate::face_clustering::dot;
 use crate::ml_db::CLIP_EMBEDDING_DIMENSIONS;
 use crate::ml_db::vector_encoding::decode_f32;
-use crate::ml_store::MlStore;
+use crate::ml_store::{MlStore, normalize_text_embedding};
 
 const SCAN_PAGE: NonZeroUsize = NonZeroUsize::new(1000).unwrap();
 
@@ -110,8 +109,8 @@ impl Clip {
         let (min_id, mut max_id) = ids.fold((first_id, first_id), |(min, max), id| {
             (min.min(id), max.max(id))
         });
-        let colour_queries = COLOURS.map(|colour| unit(colour.embedding()));
-        let subject_queries = SUBJECTS.map(|subject| unit(subject.embedding()));
+        let colour_queries = COLOURS.map(|colour| normalize_text_embedding(colour.embedding()));
+        let subject_queries = SUBJECTS.map(|subject| normalize_text_embedding(subject.embedding()));
         loop {
             let page = store
                 .db()
@@ -158,18 +157,6 @@ impl Clip {
     }
 }
 
-fn unit(embedding: &TextEmbedding) -> Vec<f32> {
-    let norm = embedding
-        .iter()
-        .map(|&value| f32::from(value).powi(2))
-        .sum::<f32>()
-        .sqrt();
-    embedding
-        .iter()
-        .map(|&value| f32::from(value) / norm)
-        .collect()
-}
-
 fn similarity(embedding: &[f32], query: &[f32]) -> f32 {
     dot(embedding, query) as f32
 }
@@ -178,16 +165,17 @@ fn similarity(embedding: &[f32], query: &[f32]) -> f32 {
 pub(super) mod tests {
     use std::collections::HashMap;
 
-    use super::{COLOURS, Clip, SUBJECTS, Similarities, Subject, unit};
+    use super::{COLOURS, Clip, SUBJECTS, Similarities, Subject};
     use crate::face_clustering::dot;
     use crate::ml_db::{CLIP_EMBEDDING_DIMENSIONS, CLIP_ML_VERSION, ClipEmbedding};
+    use crate::ml_store::normalize_text_embedding;
     use crate::rewind::fixtures::{add_clip, daily_photos, photo, request, store};
     use crate::rewind::input::{RewindFileType, RewindVisibility};
     use crate::rewind::library::Library;
     use crate::rewind::report::RewindColour;
 
     pub(in crate::rewind) fn colour_vector(colour: RewindColour) -> Vec<f32> {
-        unit(colour.embedding())
+        normalize_text_embedding(colour.embedding())
     }
 
     pub(in crate::rewind) fn showing(subjects: &[Subject]) -> Similarities {
@@ -237,7 +225,7 @@ pub(super) mod tests {
         files[2].is_junk = true;
         files[3].file_type = RewindFileType::Video;
         let (_directory, store) = store();
-        let food = unit(Subject::Food.embedding());
+        let food = normalize_text_embedding(Subject::Food.embedding());
         for file in &files {
             add_clip(&store, file.id, &food);
         }
@@ -256,7 +244,7 @@ pub(super) mod tests {
 
         let similarities = clip.get(1).unwrap();
         assert!((similarities.subject(Subject::Food) - 1.0).abs() < 1e-3);
-        let pets = unit(Subject::Pets.embedding());
+        let pets = normalize_text_embedding(Subject::Pets.embedding());
         assert!((similarities.subject(Subject::Pets) - dot(&food, &pets) as f32).abs() < 1e-3);
         let red = colour_vector(RewindColour::CherryBomb);
         assert!((similarities.colours[0] - dot(&food, &red) as f32).abs() < 1e-3);
@@ -272,7 +260,7 @@ pub(super) mod tests {
                 .collect(),
         );
         let (_directory, store) = store();
-        let food: Vec<_> = unit(Subject::Food.embedding())
+        let food: Vec<_> = normalize_text_embedding(Subject::Food.embedding())
             .into_iter()
             .map(f64::from)
             .collect();

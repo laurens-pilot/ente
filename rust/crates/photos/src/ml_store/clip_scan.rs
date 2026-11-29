@@ -3,8 +3,21 @@ use std::num::NonZeroUsize;
 use super::fill::decode_clip;
 use super::{Error, Index, MlStore, Result};
 use crate::face_clustering::dot;
+use crate::ml_db::CLIP_EMBEDDING_DIMENSIONS;
 
 const SCAN_PAGE: NonZeroUsize = NonZeroUsize::new(1000).unwrap();
+
+pub(crate) fn normalize_text_embedding(embedding: &[i8; CLIP_EMBEDDING_DIMENSIONS]) -> Vec<f32> {
+    let norm = embedding
+        .iter()
+        .map(|&value| f32::from(value).powi(2))
+        .sum::<f32>()
+        .sqrt();
+    embedding
+        .iter()
+        .map(|&value| f32::from(value) / norm)
+        .collect()
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipQuery {
