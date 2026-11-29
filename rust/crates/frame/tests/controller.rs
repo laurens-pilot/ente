@@ -120,12 +120,17 @@ impl Harness {
     }
 
     fn boot_with(museum: &Museum, device: Device, profile: PanelProfile, originals: bool) -> Self {
-        let client = Client::new(museum.transport(), "https://museum.test");
         let settings = Settings {
             profile,
             originals,
             seed: 7,
+            slot_delay_minutes: 0,
         };
+        Self::boot_with_settings(museum, device, settings)
+    }
+
+    fn boot_with_settings(museum: &Museum, device: Device, settings: Settings) -> Self {
+        let client = Client::new(museum.transport(), "https://museum.test");
         Self {
             controller: Controller::new(client, device, settings),
             wake: Wake::Started,
@@ -266,23 +271,43 @@ fn an_expired_code_is_replaced_by_a_new_one() {
 fn shows_a_new_photo_at_each_daily_slot() {
     let museum = album(6);
     let mut frame = Harness::paired(&museum);
-    frame.run_until(at(28, 12, 30));
+    frame.run_until(at(29, 14, 30));
     let photos = frame.photos();
     let times: Vec<i64> = photos.iter().skip(1).map(|&(time, _)| time).collect();
     assert_eq!(
         times,
         [
-            at(27, 12, 0),
-            at(27, 16, 0),
-            at(27, 20, 0),
-            at(28, 8, 0),
-            at(28, 12, 0)
+            at(27, 14, 0),
+            at(28, 2, 0),
+            at(28, 14, 0),
+            at(29, 2, 0),
+            at(29, 14, 0)
         ]
     );
     let mut ids: Vec<i64> = photos.iter().map(|&(_, id)| id).collect();
     ids.sort_unstable();
     assert_eq!(ids, [1, 2, 3, 4, 5, 6]);
     assert_eq!(frame.screens().len(), 7);
+}
+
+#[test]
+fn each_frame_shifts_its_slots_by_its_own_delay() {
+    let museum = album(3);
+    let settings = Settings {
+        profile: Panel::Bwry2In9.profile(),
+        originals: false,
+        seed: 7,
+        slot_delay_minutes: 25,
+    };
+    let mut frame = Harness::boot_with_settings(&museum, Device::at(at(27, 10, 0)), settings);
+    frame.run_until(at(28, 3, 0));
+    let times: Vec<i64> = frame
+        .photos()
+        .iter()
+        .skip(1)
+        .map(|&(time, _)| time)
+        .collect();
+    assert_eq!(times, [at(27, 14, 25), at(28, 2, 25)]);
 }
 
 #[test]
@@ -319,7 +344,7 @@ fn a_single_photo_is_not_redrawn() {
     let museum = album(1);
     let mut frame = Harness::paired(&museum);
     frame.press(at(27, 10, 30), Press::Short);
-    frame.run_until(at(27, 17, 0));
+    frame.run_until(at(28, 3, 0));
     assert_eq!(frame.photos().len(), 1);
     assert!(frame.events_containing("PhotoKept { id: 1 }") >= 3);
 }
@@ -329,22 +354,22 @@ fn a_revoked_token_unpairs_only_on_a_second_strike_three_minutes_later() {
     let museum = album(4);
     let mut frame = Harness::paired(&museum);
     museum.state().revoked = true;
-    frame.run_until(at(27, 12, 1));
+    frame.run_until(at(27, 14, 1));
     assert_eq!(frame.events_containing("TokenRejected"), 1);
     assert_eq!(frame.screens().len(), 2);
 
-    frame.press(at(27, 12, 2), Press::Short);
-    frame.run_until(at(27, 12, 6));
+    frame.press(at(27, 14, 2), Press::Short);
+    frame.run_until(at(27, 14, 6));
     assert_eq!(frame.events_containing("TokenRejected"), 2);
     assert!(frame.controller.is_paired());
     assert_eq!(frame.screens().len(), 2);
 
     museum.state().codes.claim_after_polls = 1000;
-    frame.run_until(at(27, 12, 8));
+    frame.run_until(at(27, 14, 8));
     assert!(!frame.controller.is_paired());
     let drawn = &frame.device().drawn;
-    assert_eq!(drawn[2], (at(27, 12, 7), status(Status::Unpaired)));
-    assert_eq!(drawn[3], (at(27, 12, 7) + 30, pairing("CODE02")));
+    assert_eq!(drawn[2], (at(27, 14, 7), status(Status::Unpaired)));
+    assert_eq!(drawn[3], (at(27, 14, 7) + 30, pairing("CODE02")));
     assert_eq!(frame.events_containing("Unpaired(Revoked)"), 1);
 }
 
@@ -353,16 +378,16 @@ fn a_valid_token_between_strikes_starts_the_count_again() {
     let museum = album(4);
     let mut frame = Harness::paired(&museum);
     museum.state().revoked = true;
-    frame.run_until(at(27, 12, 1));
+    frame.run_until(at(27, 14, 1));
     museum.state().revoked = false;
-    frame.run_until(at(27, 12, 6));
-    assert_eq!(frame.photos().last().unwrap().0, at(27, 12, 5));
+    frame.run_until(at(27, 14, 6));
+    assert_eq!(frame.photos().last().unwrap().0, at(27, 14, 5));
 
     museum.state().revoked = true;
     museum.state().codes.claim_after_polls = 1000;
-    frame.run_until(at(27, 16, 1));
+    frame.run_until(at(28, 2, 1));
     assert!(frame.controller.is_paired());
-    frame.run_until(at(27, 16, 6));
+    frame.run_until(at(28, 2, 6));
     assert!(!frame.controller.is_paired());
     assert_eq!(frame.events_containing("Unpaired(Revoked)"), 1);
 }
@@ -372,15 +397,15 @@ fn transient_failures_keep_the_photo_and_retry_with_backoff() {
     let museum = album(4);
     let mut frame = Harness::paired(&museum);
     museum.state().unreachable = true;
-    frame.run_until(at(27, 12, 30));
+    frame.run_until(at(27, 14, 30));
     assert_eq!(frame.screens().len(), 2);
     assert_eq!(frame.events_containing("SyncFailed"), 5);
 
     museum.state().unreachable = false;
-    frame.run_until(at(27, 12, 50));
+    frame.run_until(at(27, 14, 50));
     let photos = frame.photos();
     assert_eq!(photos.len(), 2);
-    assert_eq!(photos[1].0, at(27, 12, 48));
+    assert_eq!(photos[1].0, at(27, 14, 48));
     assert_eq!(frame.screens().len(), 3);
 }
 
@@ -440,11 +465,11 @@ fn wifi_trouble_names_the_network_but_never_replaces_a_photo() {
     assert!(matches!(frame.screens()[2], Screen::Photo { .. }));
 
     frame.device_mut().wifi_down = true;
-    frame.run_until(at(27, 13, 0));
+    frame.run_until(at(27, 15, 0));
     assert_eq!(frame.screens().len(), 3);
     assert!(frame.events_containing("NetworkFailed") >= 4);
     frame.device_mut().wifi_down = false;
-    frame.run_until(at(27, 13, 30));
+    frame.run_until(at(27, 15, 30));
     assert_eq!(frame.photos().len(), 2);
 }
 
@@ -463,8 +488,8 @@ fn an_album_without_photos_says_so_once() {
     assert_eq!(frame.events_containing("Album { name"), 1);
 
     museum.add_photo(3);
-    frame.run_until(at(28, 8, 1));
-    assert_eq!(frame.photos(), [(at(28, 8, 0), 3)]);
+    frame.run_until(at(28, 2, 1));
+    assert_eq!(frame.photos(), [(at(28, 2, 0), 3)]);
 }
 
 #[test]
@@ -472,7 +497,7 @@ fn an_empty_album_replaces_a_removed_photo() {
     let museum = album(1);
     let mut frame = Harness::paired(&museum);
     museum.delete(1);
-    frame.run_until(at(27, 12, 1));
+    frame.run_until(at(27, 14, 1));
     assert_eq!(
         frame.screens().last().unwrap(),
         &status(Status::EmptyAlbum {
@@ -520,26 +545,26 @@ fn originals_fall_back_to_thumbnails() {
 fn a_reboot_keeps_the_photo_the_cursor_and_the_cycle() {
     let museum = album(5);
     let mut frame = Harness::paired(&museum);
-    frame.run_until(at(27, 12, 1));
+    frame.run_until(at(27, 14, 1));
     let before: Vec<i64> = frame.photos().iter().map(|&(_, id)| id).collect();
     let requests = museum.state().requests.len();
 
-    let mut frame = frame.reboot(&museum, at(27, 13, 0));
-    frame.run_until(at(27, 15, 59));
+    let mut frame = frame.reboot(&museum, at(27, 15, 0));
+    frame.run_until(at(28, 1, 59));
     assert!(frame.screens().is_empty());
     assert_eq!(frame.events_containing("PhotoKept"), 1);
     assert_eq!(museum.state().requests.len(), requests);
 
-    frame.run_until(at(27, 16, 1));
+    frame.run_until(at(28, 2, 1));
     assert_eq!(frame.photos().len(), 1);
     assert_eq!(museum.diff_requests().last(), Some(&50));
 
     let mut ids = before;
     ids.extend(frame.photos().iter().map(|&(_, id)| id));
-    let mut frame = frame.reboot(&museum, at(27, 21, 0));
-    frame.run_until(at(28, 8, 1));
+    let mut frame = frame.reboot(&museum, at(28, 15, 0));
+    frame.run_until(at(29, 2, 1));
     ids.extend(frame.photos().iter().map(|&(_, id)| id));
-    assert_eq!(frame.photos()[0].0, at(27, 21, 0));
+    assert_eq!(frame.photos()[0].0, at(28, 15, 0));
     ids.sort_unstable();
     assert_eq!(ids, [1, 2, 3, 4, 5]);
     assert!(!museum.diff_requests()[3..].contains(&0));
@@ -583,7 +608,7 @@ fn a_partly_read_diff_page_changes_nothing() {
             state.truncate_diff = !broken;
             state.break_diff = broken;
         }
-        frame.run_until(at(27, 12, 0) + 30);
+        frame.run_until(at(27, 14, 0) + 30);
         assert_eq!(frame.events_containing("SyncFailed"), 1);
         assert_eq!(frame.controller.library().len(), 2);
         assert_eq!(frame.controller.library().cursor(), 20);
@@ -594,7 +619,7 @@ fn a_partly_read_diff_page_changes_nothing() {
             state.truncate_diff = false;
             state.break_diff = false;
         }
-        frame.run_until(at(27, 12, 2));
+        frame.run_until(at(27, 14, 2));
         assert_eq!(frame.controller.library().len(), 4);
         assert_eq!(frame.controller.library().cursor(), 40);
     }

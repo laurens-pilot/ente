@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
-use ente_frame::{Client, Controller, DEFAULT_ENDPOINT, Rotation, Settings};
+use ente_frame::{Client, Controller, DEFAULT_ENDPOINT, Rotation, Settings, slot_delay_minutes};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
@@ -75,10 +75,13 @@ fn main() -> Result<()> {
         "Original JPEGs are {}",
         if originals { "enabled" } else { "disabled" }
     );
+    let slot_delay_minutes = slot_delay_minutes(&wifi.mac()?);
+    info!("Photos change at 02:{slot_delay_minutes:02} and 14:{slot_delay_minutes:02}");
     let settings = Settings {
         profile,
         originals,
         seed: random_seed(),
+        slot_delay_minutes,
     };
     let client = Client::new(EspTransport::new(DEFAULT_ENDPOINT), DEFAULT_ENDPOINT);
     let mut controller = Controller::new(client, Hardware::new(board, wifi, store), settings);

@@ -23,5 +23,7 @@ pub use library::{Counts, Kind, Library, MAX_ORIGINAL_BYTES, Original, Photo};
 pub use pairing::{PAIRING_CODE_LIFETIME_SECONDS, Pairing, PairingStatus};
 pub use panel::{Orientation, Panel, PanelProfile, Rotation};
 pub use picker::Picker;
-pub use schedule::{DAILY_SLOT_MINUTES, IST_UTC_OFFSET_MINUTES, LocalTime};
+pub use schedule::{
+    DAILY_SLOT_MINUTES, IST_UTC_OFFSET_MINUTES, LocalTime, SLOT_SPREAD_MINUTES, slot_delay_minutes,
+};
 pub use screen::{Status, pairing_screen, status_screen};

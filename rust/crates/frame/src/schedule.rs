@@ -2,7 +2,9 @@ use chrono::{DateTime, NaiveDate};
 
 pub const IST_UTC_OFFSET_MINUTES: i32 = 5 * 60 + 30;
 
-pub const DAILY_SLOT_MINUTES: [i64; 4] = [8 * 60, 12 * 60, 16 * 60, 20 * 60];
+pub const DAILY_SLOT_MINUTES: [i64; 2] = [2 * 60, 14 * 60];
+
+pub const SLOT_SPREAD_MINUTES: i64 = 60;
 
 const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
 
@@ -10,6 +12,7 @@ const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
 pub struct LocalTime {
     pub unix_seconds: i64,
     pub utc_offset_minutes: i32,
+    pub slot_delay_minutes: i64,
 }
 
 impl LocalTime {
@@ -17,31 +20,44 @@ impl LocalTime {
         Self {
             unix_seconds,
             utc_offset_minutes: IST_UTC_OFFSET_MINUTES,
+            slot_delay_minutes: 0,
+        }
+    }
+
+    pub fn with_slot_delay(self, minutes: i64) -> Self {
+        Self {
+            slot_delay_minutes: minutes.clamp(0, SLOT_SPREAD_MINUTES - 1),
+            ..self
         }
     }
 
     pub fn next_slot(&self) -> i64 {
         let local = self.local_seconds();
-        let midnight = local.div_euclid(SECONDS_PER_DAY) * SECONDS_PER_DAY;
-        let slot = DAILY_SLOT_MINUTES
-            .iter()
-            .map(|minutes| midnight + minutes * 60)
+        let slot = self
+            .local_slots()
             .find(|&slot| slot > local)
-            .unwrap_or(midnight + SECONDS_PER_DAY + DAILY_SLOT_MINUTES[0] * 60);
+            .unwrap_or(local + SECONDS_PER_DAY);
         slot - self.offset_seconds()
     }
 
     pub fn current_slot(&self) -> i64 {
         let local = self.local_seconds();
-        let midnight = local.div_euclid(SECONDS_PER_DAY) * SECONDS_PER_DAY;
-        let last = DAILY_SLOT_MINUTES[DAILY_SLOT_MINUTES.len() - 1];
-        let slot = DAILY_SLOT_MINUTES
-            .iter()
-            .rev()
-            .map(|minutes| midnight + minutes * 60)
-            .find(|&slot| slot <= local)
-            .unwrap_or(midnight - SECONDS_PER_DAY + last * 60);
+        let slot = self
+            .local_slots()
+            .take_while(|&slot| slot <= local)
+            .last()
+            .unwrap_or(local);
         slot - self.offset_seconds()
+    }
+
+    fn local_slots(&self) -> impl Iterator<Item = i64> {
+        let midnight = self.local_seconds().div_euclid(SECONDS_PER_DAY) * SECONDS_PER_DAY;
+        let delay = self.slot_delay_minutes * 60;
+        (-1..=1).flat_map(move |day| {
+            DAILY_SLOT_MINUTES
+                .iter()
+                .map(move |minutes| midnight + day * SECONDS_PER_DAY + minutes * 60 + delay)
+        })
     }
 
     pub(crate) fn date(&self) -> NaiveDate {
@@ -55,6 +71,15 @@ impl LocalTime {
     fn local_seconds(&self) -> i64 {
         self.unix_seconds + self.offset_seconds()
     }
+}
+
+pub fn slot_delay_minutes(device_id: &[u8]) -> i64 {
+    let spread = device_id
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    i64::try_from(spread % SLOT_SPREAD_MINUTES.unsigned_abs()).unwrap_or_default()
 }
 
 pub(crate) fn local_date(unix_seconds: i64, utc_offset_minutes: i32) -> NaiveDate {
@@ -82,41 +107,78 @@ mod tests {
     #[test]
     fn next_slot_is_strictly_after_now() {
         assert_eq!(
-            ist(2026, 11, 27, 7, 59).next_slot(),
-            ist(2026, 11, 27, 8, 0).unix_seconds
+            ist(2026, 11, 27, 1, 59).next_slot(),
+            ist(2026, 11, 27, 2, 0).unix_seconds
         );
         assert_eq!(
-            ist(2026, 11, 27, 8, 0).next_slot(),
-            ist(2026, 11, 27, 12, 0).unix_seconds
+            ist(2026, 11, 27, 2, 0).next_slot(),
+            ist(2026, 11, 27, 14, 0).unix_seconds
         );
         assert_eq!(
-            ist(2026, 11, 27, 13, 30).next_slot(),
-            ist(2026, 11, 27, 16, 0).unix_seconds
-        );
-        assert_eq!(
-            ist(2026, 11, 27, 20, 0).next_slot(),
-            ist(2026, 11, 28, 8, 0).unix_seconds
+            ist(2026, 11, 27, 14, 0).next_slot(),
+            ist(2026, 11, 28, 2, 0).unix_seconds
         );
         assert_eq!(
             ist(2026, 12, 31, 23, 59).next_slot(),
-            ist(2027, 1, 1, 8, 0).unix_seconds
+            ist(2027, 1, 1, 2, 0).unix_seconds
         );
     }
 
     #[test]
     fn current_slot_is_at_or_before_now() {
         assert_eq!(
-            ist(2026, 11, 27, 8, 0).current_slot(),
-            ist(2026, 11, 27, 8, 0).unix_seconds
+            ist(2026, 11, 27, 2, 0).current_slot(),
+            ist(2026, 11, 27, 2, 0).unix_seconds
         );
         assert_eq!(
-            ist(2026, 11, 27, 19, 59).current_slot(),
-            ist(2026, 11, 27, 16, 0).unix_seconds
+            ist(2026, 11, 27, 13, 59).current_slot(),
+            ist(2026, 11, 27, 2, 0).unix_seconds
         );
         assert_eq!(
-            ist(2026, 11, 27, 3, 0).current_slot(),
-            ist(2026, 11, 26, 20, 0).unix_seconds
+            ist(2026, 11, 27, 1, 0).current_slot(),
+            ist(2026, 11, 26, 14, 0).unix_seconds
         );
+    }
+
+    #[test]
+    fn slots_shift_by_the_frame_delay() {
+        let delayed = |time: LocalTime| time.with_slot_delay(37);
+        assert_eq!(
+            delayed(ist(2026, 11, 27, 2, 30)).next_slot(),
+            ist(2026, 11, 27, 2, 37).unix_seconds
+        );
+        assert_eq!(
+            delayed(ist(2026, 11, 27, 2, 30)).current_slot(),
+            ist(2026, 11, 26, 14, 37).unix_seconds
+        );
+        assert_eq!(
+            delayed(ist(2026, 11, 27, 23, 0)).next_slot(),
+            ist(2026, 11, 28, 2, 37).unix_seconds
+        );
+        assert_eq!(
+            ist(2026, 11, 27, 2, 30)
+                .with_slot_delay(500)
+                .slot_delay_minutes,
+            SLOT_SPREAD_MINUTES - 1
+        );
+    }
+
+    #[test]
+    fn delays_are_stable_and_spread_across_the_hour() {
+        let first = slot_delay_minutes(&[0xe0, 0x72, 0xa1, 0xfa, 0x48, 0x80]);
+        assert_eq!(
+            first,
+            slot_delay_minutes(&[0xe0, 0x72, 0xa1, 0xfa, 0x48, 0x80])
+        );
+        let delays: std::collections::BTreeSet<i64> = (0u8..=255)
+            .map(|last| slot_delay_minutes(&[0xe0, 0x72, 0xa1, 0xfa, 0x48, last]))
+            .collect();
+        assert!(
+            delays
+                .iter()
+                .all(|delay| (0..SLOT_SPREAD_MINUTES).contains(delay))
+        );
+        assert!(delays.len() > 40);
     }
 
     #[test]

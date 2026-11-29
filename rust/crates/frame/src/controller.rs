@@ -179,6 +179,7 @@ pub struct Settings {
     pub profile: PanelProfile,
     pub originals: bool,
     pub seed: u64,
+    pub slot_delay_minutes: i64,
 }
 
 enum Mode {
@@ -446,7 +447,7 @@ impl<T: Transport, P: Platform> Controller<T, P> {
             summary,
             counts: self.progress.library.counts(),
         });
-        let now = LocalTime::ist(started);
+        let now = self.local_time(started);
         let orientation = self.settings.profile.orientation();
         let mut last_error = None;
         for _ in 0..PICK_ATTEMPTS {
@@ -544,13 +545,17 @@ impl<T: Transport, P: Platform> Controller<T, P> {
 
     fn photo_for_slot(&self, now: i64) -> Option<i64> {
         let showing = self.progress.showing?;
-        (showing.slot == LocalTime::ist(now).current_slot()
+        (showing.slot == self.local_time(now).current_slot()
             && self.progress.screen == Some(Screen::Photo { id: showing.id }))
         .then_some(showing.id)
     }
 
+    fn local_time(&self, unix_seconds: i64) -> LocalTime {
+        LocalTime::ist(unix_seconds).with_slot_delay(self.settings.slot_delay_minutes)
+    }
+
     fn next_deadline(&self, now: i64) -> i64 {
-        let slot = LocalTime::ist(now).next_slot();
+        let slot = self.local_time(now).next_slot();
         match self.progress.rejected_at {
             Some(_) => slot.min(now + UNPAIRED_RECHECK_SECONDS),
             None => slot,

@@ -14,6 +14,7 @@ use crate::network::Wifi;
 use crate::store::Store;
 
 const BUTTON_POLL: Duration = Duration::from_millis(50);
+const RELEASE_SETTLE: Duration = Duration::from_millis(300);
 
 pub struct Hardware {
     board: Board,
@@ -82,9 +83,17 @@ impl Clock for Hardware {
         loop {
             if self.board.any_button_pressed() {
                 let pressed = Instant::now();
+                let mut let_go: Option<Instant> = None;
                 loop {
-                    let released = !self.board.any_button_pressed();
-                    if let Some(press) = Press::after(pressed.elapsed(), released) {
+                    let_go = if self.board.any_button_pressed() {
+                        None
+                    } else {
+                        let_go.or_else(|| Some(Instant::now()))
+                    };
+                    let released = let_go.is_some_and(|at| at.elapsed() >= RELEASE_SETTLE);
+                    let held = let_go.map_or_else(|| pressed.elapsed(), |at| at - pressed);
+                    if let Some(press) = Press::after(held, released) {
+                        info!("Button held for {} ms", held.as_millis());
                         return Wake::Press(press);
                     }
                     if released {

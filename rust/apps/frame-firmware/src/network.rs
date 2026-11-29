@@ -77,6 +77,10 @@ impl Wifi {
         self.ssid
     }
 
+    pub fn mac(&self) -> Result<[u8; 6]> {
+        Ok(self.driver.wifi().sta_netif().get_mac()?)
+    }
+
     pub fn connect(&mut self) -> Result<()> {
         if !self.driver.is_connected()? {
             info!("Wi-Fi connecting to {}", self.ssid);

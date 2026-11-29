@@ -109,6 +109,7 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
         profile,
         originals: options.original,
         seed,
+        slot_delay_minutes: 0,
     };
     let client = Client::new(BlockingTransport::new()?, &endpoint());
     Controller::new(client, sim, settings).run()
