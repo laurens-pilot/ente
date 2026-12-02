@@ -83,8 +83,10 @@ fn scan_data_end(bytes: &[u8], scan: &ScanHeader) -> ImageResult<usize> {
     let end = bytes
         .get(scan.end..)
         .and_then(|data| {
-            data.windows(2)
-                .position(|pair| pair[0] == 0xff && !matches!(pair[1], 0x00 | 0xd0..=0xd7 | 0xff))
+            memchr::memchr_iter(0xff, data).find(|&position| {
+                data.get(position + 1)
+                    .is_some_and(|&marker| !matches!(marker, 0x00 | 0xd0..=0xd7 | 0xff))
+            })
         })
         .map_or(bytes.len(), |position| scan.end + position);
     if next_scan(bytes, end).is_some() {

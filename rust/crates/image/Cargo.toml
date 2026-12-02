@@ -11,6 +11,7 @@ image.workspace = true
 jxl = "0.8.0"
 kamadak-exif = "0.6.1"
 log.workspace = true
+memchr = "2.8.0"
 moxcms = { workspace = true, features = ["in_place"] }
 png = "0.18.1"
 rayon.workspace = true

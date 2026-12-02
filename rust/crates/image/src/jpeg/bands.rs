@@ -384,18 +384,12 @@ impl<'a> RestartLayout<'a> {
 
 fn restart_markers(data: &[u8], offset: usize, limit: usize) -> Vec<usize> {
     let mut markers = Vec::with_capacity(limit);
-    let mut position = 0;
-    while markers.len() < limit
-        && let Some(found) = data
-            .get(position..)
-            .and_then(|rest| rest.iter().position(|&byte| byte == 0xff))
-    {
-        let marker = position + found;
-        if matches!(data.get(marker + 1), Some(0xd0..=0xd7)) {
-            markers.push(offset + marker);
-        }
-        position = marker + 1;
-    }
+    markers.extend(
+        memchr::memchr_iter(0xff, data)
+            .filter(|&position| matches!(data.get(position + 1), Some(0xd0..=0xd7)))
+            .take(limit)
+            .map(|position| offset + position),
+    );
     markers
 }
 
@@ -893,6 +887,14 @@ mod tests {
         for bytes in [plain, partial_rows, two_rows, missing_marker, extended] {
             assert!(layout(&bytes, 64, 64).is_none());
         }
+    }
+
+    #[test]
+    fn restart_marker_search_keeps_offsets_and_stops_at_the_limit() {
+        let data = b"\x12\xff\x00\xff\xff\xd0\x34\xff\xd7\xff\xd8\xff";
+        assert!(restart_markers(data, 100, 0).is_empty());
+        assert_eq!(restart_markers(data, 100, 1), [104]);
+        assert_eq!(restart_markers(data, 100, 3), [104, 107]);
     }
 
     #[test]
