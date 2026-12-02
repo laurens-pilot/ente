@@ -8,9 +8,11 @@ use crate::{LocalTime, Orientation, PanelProfile, Result, schedule::local_date, 
 
 const ON_THIS_DAY_WINDOW_DAYS: i64 = 3;
 pub const MAX_ORIGINAL_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_HEIC_BYTES: usize = 4 * 1024 * 1024;
 const THUMBNAIL_LONG_SIDE: f64 = 720.0;
 const WORTHWHILE_GAIN: f64 = 1.25;
 const JPEG_EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "jpe"];
+const HEIC_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
 const MAX_EXTENSION_LENGTH: usize = 8;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -87,6 +89,20 @@ impl Original {
             .is_none_or(|extension| JPEG_EXTENSIONS.contains(&extension))
     }
 
+    pub fn is_heic(&self) -> bool {
+        self.extension
+            .as_deref()
+            .is_some_and(|extension| HEIC_EXTENSIONS.contains(&extension))
+    }
+
+    fn is_decodable(&self) -> bool {
+        if self.is_heic() {
+            cfg!(feature = "heic") && self.size.is_some_and(|size| size <= MAX_HEIC_BYTES as u64)
+        } else {
+            self.may_be_jpeg() && self.size.is_none_or(|size| size <= MAX_ORIGINAL_BYTES)
+        }
+    }
+
     pub(crate) fn header(&self) -> Result<Header> {
         Ok(Header::try_from_slice(&ente_core::b64::decode(
             &self.header,
@@ -121,10 +137,7 @@ impl Photo {
 
     pub fn wants_original(&self, profile: &PanelProfile) -> bool {
         self.kind == Kind::Image
-            && self.original.as_ref().is_some_and(|original| {
-                original.may_be_jpeg()
-                    && original.size.is_none_or(|size| size <= MAX_ORIGINAL_BYTES)
-            })
+            && self.original.as_ref().is_some_and(Original::is_decodable)
             && self.original_gain(profile) >= WORTHWHILE_GAIN
     }
 
@@ -393,6 +406,14 @@ pub(crate) mod tests {
             Some(1 << 20),
             Some("IMG_2.HEIC"),
         ));
+        assert_eq!(heic.wants_original(&tall), cfg!(feature = "heic"));
+        heic.original = Some(Original::new(
+            String::new(),
+            Some(MAX_HEIC_BYTES as u64 + 1),
+            Some("IMG_2.HEIC"),
+        ));
+        assert!(!heic.wants_original(&tall));
+        heic.original = Some(Original::new(String::new(), None, Some("IMG_2.heif")));
         assert!(!heic.wants_original(&tall));
         let mut untitled = photo(3, 0);
         untitled.original = Some(Original::new(String::new(), None, None));

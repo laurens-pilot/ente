@@ -583,7 +583,11 @@ fn falls_back_to_the_thumbnail_when_the_original_fails() {
 
 #[test]
 fn skips_originals_that_are_not_worth_fetching() {
-    for (title, originals) in [("IMG_0007.HEIC", true), ("IMG_0007.JPG", false)] {
+    let mut cases = vec![("IMG_0007.PNG", true), ("IMG_0007.JPG", false)];
+    if !cfg!(feature = "heic") {
+        cases.push(("IMG_0007.HEIC", true));
+    }
+    for (title, originals) in cases {
         let case = OriginalCase::new(title, &jpeg(600, 800), None);
         let shown = case.render(originals).unwrap();
         assert_eq!(shown.source, Source::Thumbnail, "{title}");
@@ -611,4 +615,39 @@ fn storage_and_token_failures_while_fetching_an_original() {
     let shown = case.render(true).unwrap();
     assert_eq!(shown.source, Source::Thumbnail);
     assert!(matches!(shown.fallback, Some(Error::Status(503))));
+}
+
+#[cfg(feature = "heic")]
+const HEIC: &[u8] = include_bytes!("fixtures/apple-grid-1024.heic");
+
+#[cfg(feature = "heic")]
+#[test]
+fn renders_heic_originals() {
+    let case = OriginalCase::new("IMG_0007.HEIC", HEIC, None);
+    let shown = case.render(true).unwrap();
+    assert_eq!(shown.source, Source::Original);
+    assert!(shown.fallback.is_none());
+    assert_eq!(
+        (shown.rendered.source_width, shown.rendered.source_height),
+        (1024, 1024)
+    );
+    assert_eq!(shown.rendered.frame.bytes.len(), 960_000);
+    case.download.assert();
+    case.thumbnail.expect(0).assert();
+}
+
+#[cfg(feature = "heic")]
+#[test]
+fn falls_back_to_the_thumbnail_when_the_heic_fails() {
+    for (name, original) in [
+        ("truncated", &HEIC[..HEIC.len() / 2]),
+        ("not a heic", &jpeg(600, 800)[..]),
+    ] {
+        let case = OriginalCase::new("IMG_0007.HEIC", original, None);
+        let shown = case.render(true).unwrap();
+        assert_eq!(shown.source, Source::Thumbnail, "{name}");
+        assert!(shown.fallback.is_some(), "{name}");
+        case.download.assert();
+        case.thumbnail.assert();
+    }
 }

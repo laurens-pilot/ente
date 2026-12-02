@@ -2,11 +2,15 @@
 name = "ente-frame"
 edition.workspace = true
 
+[features]
+heic = ["dep:heic_decoder"]
+
 [dependencies]
 ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }
 chrono.workspace = true
 ente-cast = { path = "../cast", default-features = false }
 ente-core = { path = "../core", default-features = false }
+heic_decoder = { git = "https://github.com/ente/heic-decoder.git", rev = "8033ab80749bd08fb53a182bbdbe09e820ab1d57", default-features = false, features = ["std"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

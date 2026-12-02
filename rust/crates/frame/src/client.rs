@@ -15,7 +15,7 @@ use serde::{
 
 use crate::{
     Error, Library, Pairing, PairingStatus, PanelProfile, Photo, Result,
-    image::{ImageError, Rendered, decode_original, render},
+    image::{ImageError, Rendered, RowSource, decode_original, render},
     library::MAX_ORIGINAL_BYTES,
     remote::{apply_page, decrypt_stream},
     transport::{Method, Request, Response, Transport},
@@ -231,24 +231,26 @@ impl<T: Transport> Client<T> {
         profile: &PanelProfile,
     ) -> Result<Shown> {
         let started = Instant::now();
+        #[cfg(feature = "heic")]
+        if let Some(original) = photo
+            .original
+            .as_ref()
+            .filter(|original| original.is_heic())
+        {
+            let size = original
+                .size
+                .ok_or(Error::InvalidResponse("HEIC original without a size"))?;
+            let mut image = self.original(pairing, photo, |body| {
+                crate::image::decode_heic(body, size, profile.width, profile.height)
+            })?;
+            let source_size = image.source_size();
+            return show_original(&mut image, source_size, profile, started);
+        }
         let mut canvas = self.original(pairing, photo, |body| {
             decode_original(body, profile.width, profile.height)
         })?;
-        let fetched_in = started.elapsed();
-        let started = Instant::now();
-        let frame = render(&mut canvas, profile)?;
-        let (source_width, source_height) = canvas.source_size();
-        Ok(Shown {
-            rendered: Rendered {
-                frame,
-                source_width,
-                source_height,
-            },
-            source: Source::Original,
-            fallback: None,
-            fetched_in,
-            rendered_in: started.elapsed(),
-        })
+        let source_size = canvas.source_size();
+        show_original(&mut canvas, source_size, profile, started)
     }
 
     pub fn original<V>(
@@ -355,6 +357,28 @@ impl<T: Transport> Client<T> {
 #[derive(Deserialize)]
 struct SignedUrl {
     url: String,
+}
+
+fn show_original(
+    source: &mut dyn RowSource,
+    (source_width, source_height): (u32, u32),
+    profile: &PanelProfile,
+    started: Instant,
+) -> Result<Shown> {
+    let fetched_in = started.elapsed();
+    let started = Instant::now();
+    let frame = render(source, profile)?;
+    Ok(Shown {
+        rendered: Rendered {
+            frame,
+            source_width,
+            source_height,
+        },
+        source: Source::Original,
+        fallback: None,
+        fetched_in,
+        rendered_in: started.elapsed(),
+    })
 }
 
 fn render_thumbnail(

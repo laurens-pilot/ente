@@ -178,3 +178,43 @@ fn streaming_decryption_of_a_multi_chunk_original_stays_small() {
     assert_eq!(matched, plaintext.len());
     assert!(peak < 64 * 1024, "{peak}");
 }
+
+#[cfg(feature = "heic")]
+#[test]
+fn decoding_a_heic_original_stays_within_the_device_budget() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let profile = Panel::Spectra6In13_3.profile();
+    let heic = include_bytes!("fixtures/apple-grid-1024.heic");
+
+    let before_decode = reset_peak();
+    let mut image = ente_frame::image::decode_heic(
+        &mut &heic[..],
+        heic.len() as u64,
+        profile.width,
+        profile.height,
+    )
+    .unwrap();
+    let decode_peak = PEAK.load(Ordering::SeqCst) - before_decode;
+    let image_bytes = CURRENT.load(Ordering::SeqCst) - before_decode;
+
+    let before_render = reset_peak();
+    let frame = render(&mut image, &profile).unwrap();
+    let render_peak = PEAK.load(Ordering::SeqCst) - before_render;
+
+    println!(
+        "{} B HEIC: image {image_bytes} B, decode peak {decode_peak} B, render peak {render_peak} B incl. {} B frame",
+        heic.len(),
+        frame.bytes.len()
+    );
+    assert_eq!((image.width(), image.height()), (1024, 1024));
+    assert_eq!(image.source_size(), (1024, 1024));
+    assert!(
+        image_bytes.abs_diff(1024 * 1024 * 3) < 64 * 1024,
+        "{image_bytes}"
+    );
+    assert!(decode_peak < image_bytes + 1024 * 1024, "{decode_peak}");
+    assert!(
+        image_bytes + render_peak < ORIGINAL_BUDGET,
+        "{image_bytes} + {render_peak}"
+    );
+}

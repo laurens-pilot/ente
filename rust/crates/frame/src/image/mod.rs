@@ -3,6 +3,8 @@ mod decode;
 mod dither;
 mod exif;
 mod gamut;
+#[cfg(feature = "heic")]
+mod heic;
 mod mixing;
 mod options;
 mod original;
@@ -11,6 +13,8 @@ mod source;
 mod tone;
 
 pub use decode::{DecodedImage, MAX_DECODED_PIXELS, decode_jpeg};
+#[cfg(feature = "heic")]
+pub use heic::{HeicImage, decode_heic};
 pub use options::{Filter, GamutMapping, Halftone, InkChoice, Precision, RenderOptions};
 pub use original::{
     Canvas, JpegError, MAX_ORIGINAL_DIMENSION, MAX_ORIGINAL_PIXELS, decode_original,
