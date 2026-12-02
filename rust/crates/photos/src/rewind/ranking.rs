@@ -166,7 +166,13 @@ pub(super) fn best_faces(
     library: &Library<'_>,
     limit: usize,
 ) -> Vec<String> {
-    let mut faces: Vec<(&String, f64, f64)> = entity
+    struct FaceCandidate<'a> {
+        face_id: &'a String,
+        score: f64,
+        blur: f64,
+    }
+
+    let mut faces: Vec<_> = entity
         .face_ids
         .iter()
         .filter_map(|face_id| {
@@ -174,20 +180,24 @@ pub(super) fn best_faces(
             library
                 .get(face.file_id)
                 .filter(|file| ranking.is_showable(file))
-                .map(|_| (face_id, face.score, face.blur))
+                .map(|_| FaceCandidate {
+                    face_id,
+                    score: face.score,
+                    blur: face.blur,
+                })
         })
         .collect();
     faces.sort_by(|first, second| {
         second
-            .1
-            .total_cmp(&first.1)
-            .then(second.2.total_cmp(&first.2))
-            .then(first.0.cmp(second.0))
+            .score
+            .total_cmp(&first.score)
+            .then(second.blur.total_cmp(&first.blur))
+            .then(first.face_id.cmp(second.face_id))
     });
     faces
         .into_iter()
         .take(limit)
-        .map(|(face_id, _, _)| face_id.clone())
+        .map(|face| face.face_id.clone())
         .collect()
 }
 
