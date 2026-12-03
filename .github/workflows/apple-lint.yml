@@ -32,6 +32,9 @@ jobs:
 
             - run: apple/scripts/lint.sh
 
+            - name: Wait for iOS simulators
+              run: xcrun simctl list devices available
+
             - name: Build and test Ensu
               working-directory: apple/apps/ensu
               run: xcodebuild test -scheme Ensu -destination 'platform=iOS Simulator,name=iPhone 17'

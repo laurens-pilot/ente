@@ -401,6 +401,9 @@ jobs:
             - run: cargo codegen native
               working-directory: rust
 
+            - name: Wait for iOS simulators
+              run: xcrun simctl list devices available
+
             - name: Build Ensu
               working-directory: apple/apps/ensu
               run: xcodebuild build-for-testing -scheme Ensu -destination 'platform=iOS Simulator,name=iPhone 17'
