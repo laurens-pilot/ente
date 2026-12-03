@@ -1,5 +1,5 @@
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
+    alloc::{self, GlobalAlloc, Layout, System},
     cell::Cell,
     ptr,
 };
@@ -23,6 +23,20 @@ pub(crate) fn without_budget<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+pub(crate) struct CallerBudget(*const MemoryBudget);
+
+impl CallerBudget {
+    pub(crate) fn enter<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _scope = Scope::replace(self.0);
+        work()
+    }
+}
+
+pub(crate) fn without_budget_for<T>(work: impl FnOnce(&CallerBudget) -> T) -> T {
+    let caller = CallerBudget(CURRENT_BUDGET.try_with(Cell::get).unwrap_or(ptr::null()));
+    without_budget(|| work(&caller))
+}
+
 struct Scope(*const MemoryBudget);
 
 impl Scope {
@@ -39,7 +53,7 @@ impl Drop for Scope {
 
 #[expect(
     unsafe_code,
-    reason = "The thread's budget pointer is only set by a Scope that borrows the budget until it is restored"
+    reason = "The thread's budget pointer is only set by a Scope that borrows the budget until it is restored, or by a CallerBudget that cannot outlive the call that captured it from such a Scope"
 )]
 fn current_budget<'a>() -> Option<&'a MemoryBudget> {
     let budget = CURRENT_BUDGET.try_with(Cell::get).unwrap_or(ptr::null());
@@ -59,6 +73,19 @@ fn release(bytes: usize) {
     if let Some(budget) = current_budget() {
         budget.release(bytes);
     }
+}
+
+#[expect(
+    unsafe_code,
+    reason = "A non-null zeroed allocation of the u8 array layout is a fully initialized Vec<u8> with that length and capacity"
+)]
+pub(crate) fn zeroed_bytes(len: usize) -> Option<Vec<u8>> {
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    let layout = Layout::array::<u8>(len).ok()?;
+    let pointer = unsafe { alloc::alloc_zeroed(layout) };
+    (!pointer.is_null()).then(|| unsafe { Vec::from_raw_parts(pointer, len, len) })
 }
 
 struct BudgetedAllocator;

@@ -25,6 +25,15 @@ impl MemoryBudget {
         allocator::without_budget(work)
     }
 
+    pub(crate) fn in_place_scope<'scope, T>(
+        pool: &rayon::ThreadPool,
+        work: impl FnOnce(&rayon::Scope<'scope>) -> T,
+    ) -> T {
+        allocator::without_budget_for(|caller| {
+            pool.in_place_scope(|scope| caller.enter(|| work(scope)))
+        })
+    }
+
     pub(crate) fn charge(&self, bytes: usize) {
         let bytes = signed(bytes);
         let used = self
@@ -43,6 +52,11 @@ impl MemoryBudget {
     pub(crate) fn is_exceeded(&self) -> bool {
         self.exceeded.load(Ordering::Relaxed)
     }
+
+    #[cfg(test)]
+    pub(crate) fn used_bytes(&self) -> isize {
+        self.used.load(Ordering::Relaxed)
+    }
 }
 
 fn signed(bytes: usize) -> isize {
@@ -51,13 +65,9 @@ fn signed(bytes: usize) -> isize {
 
 #[cfg(test)]
 mod tests {
-    use std::{hint::black_box, sync::atomic::Ordering};
+    use std::hint::black_box;
 
     use super::MemoryBudget;
-
-    fn used_bytes(budget: &MemoryBudget) -> isize {
-        budget.used.load(Ordering::Relaxed)
-    }
 
     #[test]
     fn allocations_past_the_limit_succeed_and_exceed_the_budget() {
@@ -77,7 +87,7 @@ mod tests {
         let budget = MemoryBudget::new(0);
         budget.enter(|| drop(black_box(vec![0u8; 1])));
 
-        assert_eq!(used_bytes(&budget), 0);
+        assert_eq!(budget.used_bytes(), 0);
         assert!(budget.is_exceeded());
     }
 
@@ -86,9 +96,9 @@ mod tests {
         let budget = MemoryBudget::new(usize::MAX);
         let used = budget.enter(|| {
             let block = black_box(vec![0u8; 1 << 20]);
-            let held = used_bytes(&budget);
+            let held = budget.used_bytes();
             drop(block);
-            (held, used_bytes(&budget))
+            (held, budget.used_bytes())
         });
 
         assert_eq!(used, (1 << 20, 0));
@@ -100,14 +110,47 @@ mod tests {
         let used = budget.enter(|| {
             let mut block = black_box(Vec::<u8>::with_capacity(1024));
             block.reserve_exact(4096);
-            let grown = used_bytes(&budget);
+            let grown = budget.used_bytes();
             block.shrink_to(512);
-            let shrunk = used_bytes(&budget);
+            let shrunk = budget.used_bytes();
             drop(block);
-            (grown, shrunk, used_bytes(&budget))
+            (grown, shrunk, budget.used_bytes())
         });
 
         assert_eq!(used, (4096, 512, 0));
+    }
+
+    #[test]
+    fn in_place_scope_charges_only_the_calling_work() {
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let budget = MemoryBudget::new(usize::MAX);
+            let charge = || {
+                budget.enter(|| {
+                    MemoryBudget::in_place_scope(&pool, |scope| {
+                        for _ in 0..8 {
+                            MemoryBudget::suspend(|| {
+                                scope.spawn(|_| drop(black_box(vec![0u8; 1 << 16])));
+                            });
+                        }
+                        let block = black_box(vec![0u8; 1 << 20]);
+                        let held = budget.used_bytes();
+                        drop(block);
+                        held
+                    })
+                })
+            };
+            for (caller, held) in [
+                ("pool worker", pool.install(charge)),
+                ("other thread", charge()),
+            ] {
+                assert!(held >= 1 << 20, "{threads} threads, {caller}");
+            }
+            assert_eq!(budget.used_bytes(), 0, "{threads} threads");
+        }
     }
 
     #[test]
@@ -116,6 +159,6 @@ mod tests {
         let _unscoped = black_box(vec![0u8; 1 << 20]);
         let _suspended = budget.enter(|| MemoryBudget::suspend(|| black_box(vec![0u8; 1 << 20])));
 
-        assert_eq!(used_bytes(&budget), 0);
+        assert_eq!(budget.used_bytes(), 0);
     }
 }
