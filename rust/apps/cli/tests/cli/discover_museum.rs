@@ -246,3 +246,99 @@ fn discover_lists_and_filters_files_against_museum() -> TestResult {
         Ok(())
     })
 }
+
+async fn share_album(
+    origin: &str,
+    owner: &AuthenticatedAccount,
+    album: i64,
+    key: &Key,
+    sharee: &AuthenticatedAccount,
+    email: &str,
+) {
+    let encrypted_key = sealed::seal(
+        key.as_bytes(),
+        &PublicKey::try_from_slice(&sharee.secrets.public_key).unwrap(),
+    )
+    .unwrap();
+    api(Method::POST, origin, owner, "/collections/share")
+        .json(&json!({
+            "collectionID": album,
+            "email": email,
+            "encryptedKey": b64::encode(&encrypted_key),
+            "role": "VIEWER"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+}
+
+#[test]
+fn discover_covers_albums_shared_with_the_user_against_museum() -> TestResult {
+    Museum::run_async(|origin| async move {
+        let friend =
+            create_account(&origin, &format!("friend-{}@example.org", Uuid::new_v4())).await;
+        let email = format!("discover-shared-{}@example.org", Uuid::new_v4());
+        let user = create_account(&origin, &email).await;
+        set_consent(&origin, &user, true).await;
+        let home = TestHome::new();
+        login(&home, "photos", &email, &["--host", &origin]);
+        let (trip, trip_key) = create_album(&origin, &friend, "Trip", "album").await;
+        let mut files = Vec::new();
+        for title in ["Receipt.jpg", "Beach.jpg"] {
+            let metadata =
+                json!({"title": title, "fileType": 0, "creationTime": 1_700_000_000_000_000i64});
+            files.push(
+                upload_fixture(
+                    &origin,
+                    &friend,
+                    trip,
+                    &trip_key,
+                    title.as_bytes(),
+                    metadata,
+                )
+                .await,
+            );
+        }
+        let [(receipt, receipt_key), (beach, beach_key)] = &files[..] else {
+            unreachable!()
+        };
+        save_clip(
+            &origin,
+            &friend,
+            *receipt,
+            receipt_key,
+            &matching_only("Receipts"),
+        )
+        .await;
+        share_album(&origin, &friend, trip, &trip_key, &user, &email).await;
+        let receipts = |file_count: usize| json!([{"name": "Receipts", "fileCount": file_count}]);
+        let discovered = || {
+            home.json(&["photos", "file", "list", "--discover", "receipts"])
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| file["id"].as_str().unwrap().parse::<i64>().unwrap())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(home.json(&["photos", "discover", "list"]), receipts(1));
+        assert_eq!(discovered(), [*receipt]);
+        assert_eq!(
+            home.json(&["--offline", "photos", "discover", "list"]),
+            receipts(1)
+        );
+
+        save_clip(
+            &origin,
+            &friend,
+            *beach,
+            beach_key,
+            &matching_only("Receipts"),
+        )
+        .await;
+        assert_eq!(home.json(&["photos", "discover", "list"]), receipts(1));
+        Ok(())
+    })
+}

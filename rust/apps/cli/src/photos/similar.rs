@@ -155,6 +155,7 @@ fn scope(
         favorites.extend(replica.file_ids(Some(favorite.id))?);
     }
     let hidden: HashSet<i64> = albums.hidden.iter().map(|album| album.id).collect();
+    let others = replica.others_file_ids()?;
     let mut files = HashMap::new();
     let mut candidates = Vec::new();
     let mut unreadable = HashMap::new();
@@ -173,6 +174,7 @@ fn scope(
                         files.insert(file.id, file);
                     }
                 }
+                Err(_) if others.contains(&entry.id) => {}
                 Err(error) => {
                     unreadable.insert(entry.id, error);
                 }

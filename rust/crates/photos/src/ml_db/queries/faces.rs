@@ -532,6 +532,25 @@ impl MlDb {
         self.read_column(&sql, params_from_iter(parameters))
     }
 
+    pub(crate) fn not_fully_indexed_files(&self, file_ids: &[i64]) -> Result<Vec<i64>> {
+        let file_ids = serde_json::to_string(file_ids)
+            .map_err(|error| Error::Invalid(format!("could not encode file IDs: {error}")))?;
+        self.read_column(
+            r#"
+            SELECT requested.value
+            FROM json_each(?) AS requested
+            WHERE NOT EXISTS (
+                SELECT 1 FROM faces
+                WHERE file_id = requested.value AND ml_version >= ?
+            ) OR NOT EXISTS (
+                SELECT 1 FROM clip
+                WHERE file_id = requested.value AND ml_version >= ?
+            )
+            "#,
+            (file_ids, FACE_ML_VERSION, CLIP_ML_VERSION),
+        )
+    }
+
     pub(crate) fn count_fully_indexed_files(&self, file_ids: &[i64]) -> Result<i64> {
         let file_ids = serde_json::to_string(file_ids)
             .map_err(|error| Error::Invalid(format!("could not encode file IDs: {error}")))?;

@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -35,6 +36,7 @@ const BOOKKEEPING_SCHEMA: &str = "
     CREATE TABLE sync (id INTEGER PRIMARY KEY CHECK(id=1), cursor INTEGER NOT NULL);
     CREATE TABLE pending (id INTEGER PRIMARY KEY, size INTEGER NOT NULL);
 ";
+const SHARED_SCHEMA: &str = "CREATE TABLE shared (id INTEGER PRIMARY KEY, checked INTEGER);";
 const INDEX_KEY_ID: u64 = 1;
 const INDEX_KEY_CONTEXT: &[u8; kdf::CONTEXT_BYTES] = b"mlvecdb1";
 const HELD_EMBEDDING_VALUES: usize = 1 << 20;
@@ -101,7 +103,7 @@ impl Cache {
         home::create(directory)
             .with_context(|| format!("cannot create {}", directory.display()))?;
         let mut bookkeeping = Db::new(db::connect(&bookkeeping_path, key, true)?);
-        bookkeeping.migrate(&[BOOKKEEPING_SCHEMA])?;
+        bookkeeping.migrate(&[BOOKKEEPING_SCHEMA, SHARED_SCHEMA])?;
         let unlock = db::sqlcipher_key(key);
         let index_key = Key::try_from_slice(&kdf::derive_subkey(
             &Key::from_bytes(key.0),
@@ -163,11 +165,53 @@ impl Cache {
         session: &Session,
         options: &Options,
     ) -> Result<()> {
+        let due = self.queue_shared(replica)?;
         if !options.offline {
-            let keys = replica.file_keys(&self.pending()?)?;
-            self.fetch(&keys, scope, session).await?;
+            let wanted = self.pending()?.union(&due).copied().collect();
+            let keys = replica.file_keys(&wanted)?;
+            self.fetch(&keys, &due, scope, session).await?;
         }
         Ok(())
+    }
+
+    fn queue_shared(&mut self, replica: &Replica<'_>) -> Result<HashSet<i64>> {
+        let shared = replica.others_file_ids()?;
+        let unindexed = self.checked(ml_data::unindexed(&self.store, &shared))?;
+        let now = now()?;
+        let due = self.bookkeeping.write(|tx| {
+            let known: HashMap<i64, Option<i64>> = tx
+                .prepare("SELECT id, checked FROM shared")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<SqliteResult<_>>()?;
+            let mut forget = tx.prepare_cached("DELETE FROM shared WHERE id=?1")?;
+            for file_id in known.keys().filter(|id| !unindexed.contains(id)) {
+                forget.execute([file_id])?;
+            }
+            let mut queue = tx.prepare_cached("INSERT INTO shared(id) VALUES(?1)")?;
+            for file_id in unindexed.iter().filter(|id| !known.contains_key(id)) {
+                queue.execute([file_id])?;
+            }
+            Ok(unindexed
+                .iter()
+                .filter(|id| ml_data::recheck_due(known.get(id).copied().flatten(), now))
+                .copied()
+                .collect())
+        });
+        self.checked(due)
+    }
+
+    fn record_attempts(&mut self, files: &[(i64, &Key)]) -> Result<()> {
+        let now = now()?;
+        let recorded = self.bookkeeping.write(|tx| {
+            let mut attempted = tx.prepare_cached(
+                "UPDATE shared SET checked=?2 WHERE id=?1 AND checked IS NOT NULL",
+            )?;
+            for (file_id, _) in files {
+                attempted.execute([*file_id, now])?;
+            }
+            Ok(())
+        });
+        self.checked(recorded)
     }
 
     async fn pull(&mut self, session: &Session) -> Result<()> {
@@ -217,76 +261,92 @@ impl Cache {
     async fn fetch(
         &mut self,
         keys: &HashMap<i64, Key>,
+        shared: &HashSet<i64>,
         scope: &HashSet<i64>,
         session: &Session,
     ) -> Result<()> {
-        let mut pending: Vec<(i64, u64)> = self
+        let mut own: Vec<(i64, u64)> = self
             .pending_sizes()?
             .into_iter()
             .filter(|(file_id, _)| keys.contains_key(file_id))
             .collect();
-        pending.sort_unstable();
-        if pending.len() > FETCH_LIMIT {
-            eprintln!(
-                "Downloading machine learning data for {} files.",
-                pending.len()
-            );
+        own.sort_unstable();
+        let mut shared: Vec<(i64, u64)> = shared
+            .iter()
+            .filter(|file_id| keys.contains_key(file_id))
+            .map(|&file_id| (file_id, 0))
+            .collect();
+        shared.sort_unstable();
+        let count = own.len() + shared.len();
+        if count > FETCH_LIMIT {
+            eprintln!("Downloading machine learning data for {count} files.");
         }
-        let (selected, others): (Vec<_>, Vec<_>) = pending
-            .into_iter()
-            .partition(|(file_id, _)| scope.contains(file_id));
-        for batch in ml_data::batches(&selected)
-            .into_iter()
-            .chain(ml_data::batches(&others))
-        {
+        let in_scope = |files: Vec<(i64, u64)>| -> (Vec<_>, Vec<_>) {
+            files
+                .into_iter()
+                .partition(|(file_id, _)| scope.contains(file_id))
+        };
+        let (own_selected, own_others) = in_scope(own);
+        let (shared_selected, shared_others) = in_scope(shared);
+        let lists = [own_selected, shared_selected, own_others, shared_others];
+        for batch in lists.iter().flat_map(|files| ml_data::batches(files)) {
             let files: Vec<(i64, &Key)> = batch
                 .iter()
                 .filter_map(|(file_id, _)| Some((*file_id, keys.get(file_id)?)))
                 .collect();
-            let outcomes = match ml_data::download(session, &files).await {
-                Ok(outcomes) => outcomes,
-                Err(error) => {
-                    eprintln!("cannot download machine learning data: {error:#}");
-                    return Ok(());
-                }
-            };
-            let mut opened = Vec::new();
-            let mut settled = Vec::new();
-            let mut held_values = 0;
-            for (file_id, outcome) in outcomes {
-                match outcome {
-                    Outcome::Downloaded(data) => {
-                        held_values += embedding_values(&data);
-                        opened.push(data);
-                        settled.push(file_id);
+            self.record_attempts(&files)?;
+            let mut download = ml_data::download(&files);
+            while let Some(outcomes) = download.next(session).await {
+                let outcomes = match outcomes {
+                    Ok(outcomes) => outcomes,
+                    Err(error) => {
+                        eprintln!("cannot download machine learning data: {error:#}");
+                        return Ok(());
                     }
-                    Outcome::Absent => settled.push(file_id),
-                    Outcome::Unavailable if scope.contains(&file_id) => {
-                        eprintln!(
-                            "file {file_id}: the server could not return machine learning data"
-                        );
+                };
+                let mut opened = Vec::new();
+                let mut settled = Vec::new();
+                let mut held_values = 0;
+                for (file_id, outcome) in outcomes {
+                    match outcome {
+                        Outcome::Downloaded(data) => {
+                            held_values += embedding_values(&data);
+                            opened.push(data);
+                            settled.push(file_id);
+                        }
+                        Outcome::Absent => settled.push(file_id),
+                        Outcome::Unavailable if scope.contains(&file_id) => {
+                            eprintln!(
+                                "file {file_id}: the server could not return machine learning data"
+                            );
+                        }
+                        Outcome::Unreadable(error) if scope.contains(&file_id) => {
+                            eprintln!(
+                                "file {file_id}: cannot read machine learning data: {error:#}"
+                            );
+                        }
+                        Outcome::Unavailable | Outcome::Unreadable(_) => {}
                     }
-                    Outcome::Unreadable(error) if scope.contains(&file_id) => {
-                        eprintln!("file {file_id}: cannot read machine learning data: {error:#}");
+                    if held_values >= HELD_EMBEDDING_VALUES {
+                        self.save(&mut opened, &mut settled)?;
+                        held_values = 0;
                     }
-                    Outcome::Unavailable | Outcome::Unreadable(_) => {}
                 }
-                if held_values >= HELD_EMBEDDING_VALUES {
-                    self.save(&mut opened, &mut settled)?;
-                    held_values = 0;
-                }
+                self.save(&mut opened, &mut settled)?;
             }
-            self.save(&mut opened, &mut settled)?;
         }
         Ok(())
     }
 
     fn save(&mut self, opened: &mut Vec<MlData>, settled: &mut Vec<i64>) -> Result<()> {
         self.stored(self.store.put_ml_data(opened))?;
+        let now = now()?;
         let recorded = self.bookkeeping.write(|tx| {
             let mut delete = tx.prepare_cached("DELETE FROM pending WHERE id=?1")?;
-            for file_id in settled.iter() {
+            let mut answered = tx.prepare_cached("UPDATE shared SET checked=?2 WHERE id=?1")?;
+            for &file_id in settled.iter() {
                 delete.execute([file_id])?;
+                answered.execute([file_id, now])?;
             }
             Ok(())
         });
@@ -307,7 +367,9 @@ impl Cache {
 
     pub fn pending(&self) -> Result<HashSet<i64>> {
         let pending: core_db::Result<HashSet<i64>> = self.bookkeeping.read(|db| {
-            let mut statement = db.prepare("SELECT id FROM pending")?;
+            let mut statement = db.prepare(
+                "SELECT id FROM pending UNION SELECT id FROM shared WHERE checked IS NULL",
+            )?;
             Ok(statement
                 .query_map([], |row| row.get(0))?
                 .collect::<SqliteResult<_>>()?)
@@ -375,6 +437,13 @@ pub fn report_missing(missing: usize, options: &Options) -> bool {
         }
     }
     missing > 0
+}
+
+fn now() -> Result<i64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_secs()
+        .cast_signed())
 }
 
 fn has_data(path: &Path) -> bool {

@@ -812,7 +812,7 @@ pub struct FileQuery {
         value_parser = PossibleValuesParser::new(CATEGORIES.iter().map(|category| category.title))
             .try_map(discover_category),
         help = "Include files in a Discover category, such as Screenshots",
-        long_help = "Include files in a Discover category, such as Screenshots, Receipts or \"QR Codes\", ignoring case. `discover list` shows the categories that have files. Covers your own files only. Requires machine learning to be on for your account; see `discover list --help`."
+        long_help = "Include files in a Discover category, such as Screenshots, Receipts or \"QR Codes\", ignoring case. `discover list` shows the categories that have files. Covers your own files and files others share with you. Requires machine learning to be on for your account; see `discover list --help`."
     )]
     pub discover: Option<&'static Category>,
     #[arg(
@@ -904,7 +904,10 @@ pub enum PersonCommand {
 const DISCOVER_HELP: &str = "Refreshes machine learning data and file metadata first; --offline reads previously synced data.
 Lists the Discover categories that have files, with the most files first, as the Discover section of the Ente Photos app groups them.
 Uses the machine learning results the Ente apps saved for your files; the CLI does not analyze files itself.
-Covers your own files, including files in hidden albums; files others share with you are not included.
+Covers your own files, including files in hidden albums, and files others share with you.
+Shared files are asked for on every online run until the server has answered for them;
+after that, shared files still missing results are asked for at most once a day,
+and a failed check keeps the earlier answer without reporting the list as incomplete.
 Some categories leave out videos, as in the app.
 Requires machine learning to be on for your account in the Ente Photos app;
 when it is off, the people and machine learning data synced to this device are removed.

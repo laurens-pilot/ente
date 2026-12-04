@@ -1,8 +1,10 @@
 use mockito::{Matcher, Server};
 
 use super::{
-    discover::{consent, fetch, library_file, sealed, status, statuses},
-    files::{collection, page},
+    discover::{
+        consent, fetch, friends_file, library_file, sealed, shared_album, status, statuses,
+    },
+    files::{collection, page, remote_file_with_key},
     *,
 };
 
@@ -436,4 +438,77 @@ fn offline_album_runs_need_favorites_synced() {
         },
         "Favorites",
     );
+}
+
+#[test]
+fn unreadable_files_of_other_accounts_leave_similar_list_complete() {
+    let mut server = Server::new();
+    let home = TestHome::new();
+    home.seed(&server.url());
+    let trips_key = Key::generate();
+    let friends_key = Key::generate();
+    server
+        .mock("GET", "/collections/v2")
+        .match_query(Matcher::Any)
+        .with_body(
+            json!({"collections": [
+                collection(1, "Trips", &trips_key),
+                shared_album(2, "Friends", &friends_key)
+            ]})
+            .to_string(),
+        )
+        .create();
+    let keys: Vec<Key> = (0..3).map(|_| Key::generate()).collect();
+    page(
+        &mut server,
+        1,
+        0,
+        json!([
+            library_file(1, &trips_key, &keys[0]),
+            library_file(2, &trips_key, &keys[1])
+        ]),
+        false,
+    )
+    .create();
+    let mut broken = friends_file(9, &friends_key, &keys[2]);
+    let unparsable = json!({"title": "Broken.jpg", "fileType": "photo"});
+    broken["metadata"] = remote_file_with_key(
+        9,
+        &friends_key,
+        &keys[2],
+        b"original",
+        &unparsable,
+        &json!({}),
+    )
+    .0["metadata"]
+        .clone();
+    page(&mut server, 2, 0, json!([broken]), false).create();
+    let consent = consent(&mut server, true, 1);
+    people_without_records(&mut server);
+    let synced = statuses(
+        &mut server,
+        0,
+        &[status(1, 1, false), status(2, 2, false)],
+        1,
+    );
+    let own = fetch(
+        &mut server,
+        &[1, 2],
+        json!({"data": [sealed(1, &keys[0], &tilted(0.0)), sealed(2, &keys[1], &tilted(0.0004))]}),
+    );
+    let shared = fetch(
+        &mut server,
+        &[9],
+        json!({"data": [sealed(9, &keys[2], &tilted(0.0002))]}),
+    );
+
+    let output = success(home.run(&["photos", "similar", "list", "--json"]));
+    let groups: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(file_ids(&groups), [vec!["1".to_owned(), "2".to_owned()]]);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+
+    consent.assert();
+    synced.assert();
+    own.assert();
+    shared.assert();
 }

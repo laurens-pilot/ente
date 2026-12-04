@@ -2,10 +2,13 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Read;
+use std::ops::Range;
+use std::time::Duration;
 
 use ente_core::crypto::{self, Header, Key, blob};
 use ente_core::{Session, b64, http};
 use flate2::read::MultiGzDecoder;
+use futures_util::StreamExt;
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -18,10 +21,12 @@ use crate::ml_db::{
 use crate::ml_store::{self, MlStore};
 
 pub const FETCH_LIMIT: usize = 200;
+const RECHECK_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 const DATA_TYPE: &str = "mldata";
 const DIFF_PAGE_SIZE: usize = 5000;
 const FETCH_BYTES: u64 = 16 * 1024 * 1024;
+const RESPONSE_BYTES: usize = 2 * FETCH_BYTES as usize;
 const MAX_DATA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PART_VALUES: usize = 100_000;
 const DEFAULT_BLUR: f64 = 10_000.0;
@@ -130,30 +135,62 @@ fn distinct_ids(file_ids: impl IntoIterator<Item = i64>) -> Result<Vec<i64>> {
     Ok(file_ids)
 }
 
-async fn request(session: &Session, file_ids: &[i64]) -> std::result::Result<Fetched, http::Error> {
-    #[derive(Deserialize)]
-    struct Response {
-        data: Option<Vec<Sealed>>,
-        #[serde(rename = "pendingIndexFileIDs")]
-        missing: Option<Vec<i64>>,
-        #[serde(rename = "errFileIDs")]
-        failed: Option<Vec<i64>>,
+#[derive(Deserialize)]
+struct Response {
+    data: Option<Vec<Sealed>>,
+    #[serde(rename = "pendingIndexFileIDs")]
+    missing: Option<Vec<i64>>,
+    #[serde(rename = "errFileIDs")]
+    failed: Option<Vec<i64>>,
+}
+
+impl From<Response> for Fetched {
+    fn from(response: Response) -> Self {
+        Self {
+            found: response.data.unwrap_or_default(),
+            missing: response.missing.unwrap_or_default(),
+            failed: response.failed.unwrap_or_default(),
+        }
     }
-    let response: Response = session
+}
+
+fn fetch_request(session: &Session, file_ids: &[i64]) -> http::RequestBuilder {
+    session
         .api
         .post("/files/data/fetch")
         .json(&json!({ "fileIDs": file_ids, "type": DATA_TYPE }))
+}
+
+async fn request(session: &Session, file_ids: &[i64]) -> std::result::Result<Fetched, http::Error> {
+    let response: Response = fetch_request(session, file_ids)
         .send()
         .await?
         .error_for_code()
         .await?
         .json()
         .await?;
-    Ok(Fetched {
-        found: response.data.unwrap_or_default(),
-        missing: response.missing.unwrap_or_default(),
-        failed: response.failed.unwrap_or_default(),
-    })
+    Ok(response.into())
+}
+
+async fn request_within(
+    session: &Session,
+    file_ids: &[i64],
+    limit: usize,
+) -> std::result::Result<Option<Vec<u8>>, http::Error> {
+    let mut chunks = fetch_request(session, file_ids)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes_stream();
+    let mut body = Vec::new();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk?;
+        if body.len() + chunk.len() > limit {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
 }
 
 enum FetchedFile {
@@ -214,27 +251,94 @@ pub enum Outcome {
     Unreadable(Error),
 }
 
-pub async fn download<'a>(
-    session: &Session,
-    files: &'a [(i64, &'a Key)],
-) -> Result<impl Iterator<Item = (i64, Outcome)> + 'a> {
-    let file_ids: Vec<i64> = files.iter().map(|(file_id, _)| *file_id).collect();
-    let fetched = fetch(session, &file_ids).await?;
-    let mut by_file = FetchedByFile::new(fetched.found, fetched.failed);
-    let mut seen = HashSet::new();
-    Ok(files
-        .iter()
-        .filter(move |(file_id, _)| seen.insert(*file_id))
-        .map(move |(file_id, key)| {
-            let outcome = match by_file.take(*file_id) {
-                FetchedFile::Found(sealed) => sealed
-                    .open(key)
-                    .map_or_else(Outcome::Unreadable, Outcome::Downloaded),
-                FetchedFile::Unavailable => Outcome::Unavailable,
-                FetchedFile::Absent => Outcome::Absent,
+pub struct Download<'a> {
+    files: Vec<(i64, &'a Key)>,
+    parts: Vec<Range<usize>>,
+    limit: usize,
+}
+
+pub fn download<'a>(files: &[(i64, &'a Key)]) -> Download<'a> {
+    Download::within(files, RESPONSE_BYTES)
+}
+
+impl<'a> Download<'a> {
+    fn within(files: &[(i64, &'a Key)], limit: usize) -> Self {
+        let mut seen = HashSet::new();
+        let files: Vec<(i64, &Key)> = files
+            .iter()
+            .filter(|(file_id, _)| seen.insert(*file_id))
+            .copied()
+            .collect();
+        let parts = (0..files.len())
+            .step_by(FETCH_LIMIT)
+            .rev()
+            .map(|start| start..files.len().min(start + FETCH_LIMIT))
+            .collect();
+        Self {
+            files,
+            parts,
+            limit,
+        }
+    }
+
+    pub async fn next(
+        &mut self,
+        session: &Session,
+    ) -> Option<Result<impl Iterator<Item = (i64, Outcome)> + use<'a>>> {
+        let limit = self.limit;
+        while let Some(part) = self.parts.pop() {
+            let files = self.files[part.clone()].to_vec();
+            let file_ids: Vec<i64> = files.iter().map(|(file_id, _)| *file_id).collect();
+            let fetched = match http::retry(|| request_within(session, &file_ids, limit)).await {
+                Ok(Some(body)) => serde_json::from_slice::<Response>(&body)
+                    .map(Fetched::from)
+                    .map_err(Error::from),
+                Ok(None) if part.len() > 1 => {
+                    let middle = part.start + part.len() / 2;
+                    self.parts.push(middle..part.end);
+                    self.parts.push(part.start..middle);
+                    continue;
+                }
+                Ok(None) => Ok(Fetched {
+                    failed: file_ids,
+                    ..Fetched::default()
+                }),
+                Err(error) => Err(Error::from(error)),
             };
-            (*file_id, outcome)
-        }))
+            return Some(fetched.map(|fetched| outcomes(files, fetched)));
+        }
+        None
+    }
+}
+
+fn outcomes<'a>(
+    files: Vec<(i64, &'a Key)>,
+    fetched: Fetched,
+) -> impl Iterator<Item = (i64, Outcome)> + use<'a> {
+    let mut by_file = FetchedByFile::new(fetched.found, fetched.failed);
+    files.into_iter().map(move |(file_id, key)| {
+        let outcome = match by_file.take(file_id) {
+            FetchedFile::Found(sealed) => sealed
+                .open(key)
+                .map_or_else(Outcome::Unreadable, Outcome::Downloaded),
+            FetchedFile::Unavailable => Outcome::Unavailable,
+            FetchedFile::Absent => Outcome::Absent,
+        };
+        (file_id, outcome)
+    })
+}
+
+pub fn unindexed(store: &MlStore, file_ids: &HashSet<i64>) -> ml_store::Result<HashSet<i64>> {
+    let file_ids: Vec<i64> = file_ids.iter().copied().collect();
+    Ok(store
+        .db()
+        .not_fully_indexed_files(&file_ids)?
+        .into_iter()
+        .collect())
+}
+
+pub fn recheck_due(last_checked: Option<i64>, now: i64) -> bool {
+    last_checked.is_none_or(|checked| now - checked >= RECHECK_AFTER.as_secs().cast_signed())
 }
 
 pub struct Wanted<'a> {
@@ -1190,23 +1294,12 @@ mod tests {
             .zip(keys.iter().cycle())
             .collect();
 
-        let outcomes: Vec<(i64, Outcome)> = download(&session, &files).await.unwrap().collect();
+        let mut download = download(&files);
+        let outcomes: Vec<(i64, Outcome)> =
+            download.next(&session).await.unwrap().unwrap().collect();
 
-        let kinds: Vec<(i64, &str)> = outcomes
-            .iter()
-            .map(|(file_id, outcome)| {
-                let kind = match outcome {
-                    Outcome::Downloaded(_) => "downloaded",
-                    Outcome::Absent => "absent",
-                    Outcome::Unavailable => "unavailable",
-                    Outcome::Unreadable(Error::Crypto(_)) => "unreadable",
-                    Outcome::Unreadable(_) => "unexpected error",
-                };
-                (*file_id, kind)
-            })
-            .collect();
         assert_eq!(
-            kinds,
+            kinds(&outcomes),
             [
                 (1, "downloaded"),
                 (2, "unreadable"),
@@ -1219,7 +1312,155 @@ mod tests {
             unreachable!()
         };
         assert_eq!(data, &readable.open(&keys[0]).unwrap());
+        assert!(download.next(&session).await.is_none());
         fetch.assert_async().await;
+    }
+
+    fn kinds(outcomes: &[(i64, Outcome)]) -> Vec<(i64, &'static str)> {
+        outcomes
+            .iter()
+            .map(|(file_id, outcome)| {
+                let kind = match outcome {
+                    Outcome::Downloaded(_) => "downloaded",
+                    Outcome::Absent => "absent",
+                    Outcome::Unavailable => "unavailable",
+                    Outcome::Unreadable(Error::Crypto(_)) => "unreadable",
+                    Outcome::Unreadable(_) => "unexpected error",
+                };
+                (*file_id, kind)
+            })
+            .collect()
+    }
+
+    async fn answer(server: &mut Server, file_ids: &[i64], data: &[&Sealed]) -> mockito::Mock {
+        let data: Vec<Value> = data.iter().map(|sealed| sealed_json(sealed)).collect();
+        server
+            .mock("POST", "/files/data/fetch")
+            .match_body(Matcher::Json(
+                json!({"fileIDs": file_ids, "type": "mldata"}),
+            ))
+            .with_header("content-type", "application/json")
+            .with_body(json!({"data": data}).to_string())
+            .expect(1)
+            .create_async()
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_response_over_the_limit_is_asked_for_again_in_halves() {
+        let mut server = Server::new_async().await;
+        let session = session(server.url());
+        let key = Key::generate();
+        let small = gzip(json!({"clip": clip_data(1)}).to_string().as_bytes());
+        let large = vec![7; 6000];
+        let limit = 5000;
+        let sealed_small: Vec<Sealed> = (1..=4).map(|id| sealed(id, &small, &key)).collect();
+        let oversized = sealed(4, &large, &key);
+        let whole = answer(&mut server, &[1, 2, 3, 4], &[&sealed_small[0], &oversized]).await;
+        let left = answer(&mut server, &[1, 2], &[&sealed_small[0]]).await;
+        let right = answer(&mut server, &[3, 4], &[&sealed_small[2], &oversized]).await;
+        let three = answer(&mut server, &[3], &[&sealed_small[2]]).await;
+        let four = answer(&mut server, &[4], &[&oversized]).await;
+        let files: Vec<(i64, &Key)> = (1..=4).map(|id| (id, &key)).collect();
+
+        let mut download = Download::within(&files, limit);
+        let mut outcomes = Vec::new();
+        while let Some(part) = download.next(&session).await {
+            outcomes.extend(part.unwrap());
+        }
+
+        assert_eq!(
+            kinds(&outcomes),
+            [
+                (1, "downloaded"),
+                (2, "absent"),
+                (3, "downloaded"),
+                (4, "unavailable")
+            ]
+        );
+        for mock in [whole, left, right, three, four] {
+            mock.assert_async().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn downloads_ask_for_at_most_two_hundred_files_at_a_time() {
+        let mut server = Server::new_async().await;
+        let session = session(server.url());
+        let key = Key::generate();
+        let first: Vec<i64> = (1..=FETCH_LIMIT as i64).collect();
+        let first_part = answer(&mut server, &first, &[]).await;
+        let rest = answer(&mut server, &[201, 202], &[]).await;
+        let files: Vec<(i64, &Key)> = (1..=202).chain([1]).map(|id| (id, &key)).collect();
+
+        let mut download = download(&files);
+        let mut sizes = Vec::new();
+        while let Some(part) = download.next(&session).await {
+            sizes.push(part.unwrap().count());
+        }
+
+        assert_eq!(sizes, [FETCH_LIMIT, 2]);
+        first_part.assert_async().await;
+        rest.assert_async().await;
+    }
+
+    #[test]
+    fn files_without_current_faces_or_clip_are_unindexed() {
+        let (_directory, store) = temporary_store();
+        let data = |file_id: i64, faces: Option<Vec<Value>>, clip: bool| {
+            let json = json!({
+                "face": faces.map(|faces| face_data(FACE_ML_VERSION, faces)),
+                "clip": clip.then(|| clip_data(CLIP_ML_VERSION)),
+            });
+            MlData::from_json(file_id, json.to_string().as_bytes()).unwrap()
+        };
+        store
+            .put_ml_data(&[
+                data(1, Some(vec![face("1_a", STRAIGHT)]), true),
+                data(2, Some(vec![face("2_a", STRAIGHT)]), false),
+                data(3, None, true),
+                data(5, Some(vec![]), true),
+            ])
+            .unwrap();
+
+        let unindexed = unindexed(&store, &HashSet::from([1, 2, 3, 4, 5])).unwrap();
+
+        assert_eq!(unindexed, HashSet::from([2, 3, 4]));
+    }
+
+    #[test]
+    fn files_are_due_until_checked_and_then_once_a_day() {
+        let day = RECHECK_AFTER.as_secs().cast_signed();
+        let now = 10 * day;
+
+        assert!(recheck_due(None, now));
+        assert!(!recheck_due(Some(now), now));
+        assert!(!recheck_due(Some(now - day + 1), now));
+        assert!(recheck_due(Some(now - day), now));
+    }
+
+    #[tokio::test]
+    async fn a_refused_download_is_reported_by_its_status() {
+        let mut server = Server::new_async().await;
+        let session = session(server.url());
+        let key = Key::generate();
+        let refused = server
+            .mock("POST", "/files/data/fetch")
+            .with_status(403)
+            .with_header("content-type", "application/json")
+            .with_body(json!({"code": "FORBIDDEN", "message": "no access"}).to_string())
+            .expect(1)
+            .create_async()
+            .await;
+
+        let mut download = download(&[(1, &key)]);
+        let error = download.next(&session).await.unwrap().err().unwrap();
+
+        assert!(
+            matches!(error, Error::Http(http::Error::Http { status: 403, .. })),
+            "{error:?}"
+        );
+        refused.assert_async().await;
     }
 
     fn temporary_store() -> (tempfile::TempDir, MlStore) {

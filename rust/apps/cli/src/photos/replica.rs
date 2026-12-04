@@ -515,6 +515,18 @@ impl<'a> Replica<'a> {
         })
     }
 
+    pub fn others_file_ids(&self) -> core_db::Result<HashSet<i64>> {
+        self.db.read(|db| {
+            let mut statement = db.prepare(
+                "SELECT DISTINCT id FROM photos_files
+                 WHERE json_extract(record,'$.remote.ownerID')!=?1",
+            )?;
+            Ok(statement
+                .query_map([self.user_id], |row| row.get(0))?
+                .collect::<SqliteResult<_>>()?)
+        })
+    }
+
     pub fn file_keys(&self, ids: &HashSet<i64>) -> Result<HashMap<i64, Key>> {
         let ids: Vec<i64> = ids.iter().copied().collect();
         let rows: Vec<(i64, String)> = self.db.read(|db| {

@@ -969,6 +969,371 @@ fn selected_files_are_fetched_apart_from_other_albums() {
     outside.assert();
 }
 
+const FRIEND: i64 = 7;
+
+pub(super) fn shared_album(id: i64, name: &str, key: &Key) -> Value {
+    let mut album = collection(id, name, key);
+    album["owner"]["id"] = json!(FRIEND);
+    let secret = ente_core::crypto::SecretKey::from_seed(&[0; 32]).unwrap();
+    album["encryptedKey"] = json!(b64::encode(
+        &ente_core::crypto::sealed::seal(key.as_bytes(), &secret.public_key()).unwrap()
+    ));
+    album.as_object_mut().unwrap().remove("keyDecryptionNonce");
+    album
+}
+
+pub(super) fn friends_file(id: i64, album_key: &Key, key: &Key) -> Value {
+    let mut file = library_file(id, album_key, key);
+    file["ownerID"] = json!(FRIEND);
+    file
+}
+
+fn listed_ids(listed: &Value) -> Vec<i64> {
+    let mut ids: Vec<i64> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["id"].as_str().unwrap().parse().unwrap())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn discover_covers_shared_files_and_asks_for_them_at_most_once_a_day() {
+    let mut server = Server::new();
+    let home = TestHome::new();
+    home.seed(&server.url());
+    let trips_key = Key::generate();
+    let friends_key = Key::generate();
+    server
+        .mock("GET", "/collections/v2")
+        .match_query(Matcher::Any)
+        .with_body(
+            json!({"collections": [
+                collection(1, "Trips", &trips_key),
+                shared_album(2, "Friends", &friends_key)
+            ]})
+            .to_string(),
+        )
+        .create();
+    let own_key = Key::generate();
+    let shared_key = Key::generate();
+    page(
+        &mut server,
+        1,
+        0,
+        json!([library_file(1, &trips_key, &own_key)]),
+        false,
+    )
+    .create();
+    page(
+        &mut server,
+        2,
+        0,
+        json!([
+            friends_file(2, &friends_key, &shared_key),
+            friends_file(3, &friends_key, &Key::generate())
+        ]),
+        false,
+    )
+    .create();
+    page(&mut server, 1, 10, json!([]), false).create();
+    page(&mut server, 2, 10, json!([]), false).create();
+    let consent = consent(&mut server, true, 2);
+    let first = statuses(&mut server, 0, &[status(1, 5, false)], 1);
+    let later = statuses(&mut server, 5, &[], 1);
+    let own = fetch(
+        &mut server,
+        &[1],
+        json!({"data": [sealed(1, &own_key, &matching_only("Receipts"))]}),
+    );
+    let shared = fetch(
+        &mut server,
+        &[2, 3],
+        json!({
+            "data": [sealed(2, &shared_key, &matching_only("Receipts"))],
+            "pendingIndexFileIDs": [3]
+        }),
+    );
+    let receipts = json!([{"name": "Receipts", "fileCount": 2}]);
+
+    assert_eq!(home.json(&["photos", "discover", "list"]), receipts);
+    let again = success(home.run(&["photos", "discover", "list", "--json"]));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&again.stdout).unwrap(),
+        receipts
+    );
+    assert_eq!(String::from_utf8_lossy(&again.stderr), "");
+    let offline = home.json(&[
+        "--offline",
+        "photos",
+        "file",
+        "list",
+        "--discover",
+        "receipts",
+    ]);
+    assert_eq!(listed_ids(&offline), [1, 2]);
+
+    consent.assert();
+    first.assert();
+    later.assert();
+    own.assert();
+    shared.assert();
+}
+
+#[test]
+fn unanswered_shared_files_keep_discover_incomplete_until_asked_again() {
+    let mut server = Server::new();
+    let home = TestHome::new();
+    home.seed(&server.url());
+    let friends_key = Key::generate();
+    server
+        .mock("GET", "/collections/v2")
+        .match_query(Matcher::Any)
+        .with_body(json!({"collections": [shared_album(2, "Friends", &friends_key)]}).to_string())
+        .create();
+    let shared_key = Key::generate();
+    page(
+        &mut server,
+        2,
+        0,
+        json!([friends_file(2, &friends_key, &shared_key)]),
+        false,
+    )
+    .create();
+    page(&mut server, 2, 10, json!([]), false).create();
+    let consent = consent(&mut server, true, 2);
+    let statuses = statuses(&mut server, 0, &[], 2);
+    let unanswered = fetch(&mut server, &[2], json!({"errFileIDs": [2]}));
+
+    let error = failure(&home.run(&["photos", "discover", "list"]));
+    assert!(
+        error.contains("file 2: the server could not return machine learning data"),
+        "{error}"
+    );
+    assert!(
+        error.contains("machine learning data for some selected files could not be downloaded (1)"),
+        "{error}"
+    );
+    let offline = failure(&home.run(&["--offline", "photos", "discover", "list"]));
+    assert!(
+        offline
+            .contains("machine learning data for some selected files has not been downloaded (1)"),
+        "{offline}"
+    );
+    unanswered.assert();
+    unanswered.remove();
+    let answered = fetch(
+        &mut server,
+        &[2],
+        json!({"data": [sealed(2, &shared_key, &matching_only("Receipts"))]}),
+    );
+
+    assert_eq!(
+        home.json(&["photos", "discover", "list"]),
+        json!([{"name": "Receipts", "fileCount": 1}])
+    );
+    assert_eq!(
+        listed_ids(&home.json(&[
+            "--offline",
+            "photos",
+            "file",
+            "list",
+            "--discover",
+            "receipts"
+        ])),
+        [2]
+    );
+
+    consent.assert();
+    statuses.assert();
+    answered.assert();
+}
+
+#[test]
+fn shared_albums_synced_without_discover_keep_offline_discover_incomplete() {
+    let mut server = Server::new();
+    let home = TestHome::new();
+    home.seed(&server.url());
+    let trips_key = Key::generate();
+    let friends_key = Key::generate();
+    server
+        .mock("GET", "/collections/v2")
+        .match_query(Matcher::Any)
+        .with_body(
+            json!({"collections": [
+                collection(1, "Trips", &trips_key),
+                shared_album(2, "Friends", &friends_key)
+            ]})
+            .to_string(),
+        )
+        .create();
+    page(
+        &mut server,
+        1,
+        0,
+        json!([library_file(1, &trips_key, &Key::generate())]),
+        false,
+    )
+    .create();
+    page(
+        &mut server,
+        2,
+        0,
+        json!([friends_file(2, &friends_key, &Key::generate())]),
+        false,
+    )
+    .create();
+    let consent = consent(&mut server, true, 1);
+    let statuses = statuses(&mut server, 0, &[], 1);
+    let not_downloaded =
+        "machine learning data for some selected files has not been downloaded (1)";
+
+    assert_eq!(
+        home.json(&["photos", "discover", "list", "--album", "Trips"]),
+        json!([])
+    );
+    assert_eq!(
+        listed_ids(&home.json(&["photos", "file", "list", "--album", "Friends"])),
+        [2]
+    );
+    let listed = failure(&home.run(&["--offline", "photos", "discover", "list"]));
+    assert!(listed.contains(not_downloaded), "{listed}");
+    let filtered = failure(&home.run(&[
+        "--offline",
+        "photos",
+        "file",
+        "list",
+        "--discover",
+        "receipts",
+    ]));
+    assert!(filtered.contains(not_downloaded), "{filtered}");
+
+    consent.assert();
+    statuses.assert();
+}
+
+#[test]
+fn undecryptable_shared_files_keep_discover_incomplete() {
+    let mut server = Server::new();
+    let home = TestHome::new();
+    home.seed(&server.url());
+    let friends_key = Key::generate();
+    server
+        .mock("GET", "/collections/v2")
+        .match_query(Matcher::Any)
+        .with_body(json!({"collections": [shared_album(2, "Friends", &friends_key)]}).to_string())
+        .create();
+    let readable_key = Key::generate();
+    let mut undecryptable = friends_file(3, &friends_key, &Key::generate());
+    undecryptable["encryptedKey"] = json!(b64::encode(&[7u8; 48]));
+    page(
+        &mut server,
+        2,
+        0,
+        json!([friends_file(2, &friends_key, &readable_key), undecryptable]),
+        false,
+    )
+    .create();
+    page(&mut server, 2, 10, json!([]), false).create();
+    let consent = consent(&mut server, true, 1);
+    let statuses = statuses(&mut server, 0, &[], 1);
+    let readable = fetch(
+        &mut server,
+        &[2],
+        json!({"data": [sealed(2, &readable_key, &matching_only("Receipts"))]}),
+    );
+
+    let output = home.run(&["photos", "discover", "list", "--json"]);
+    let error = failure(&output);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!([{"name": "Receipts", "fileCount": 1}])
+    );
+    assert!(error.contains("file 3:"), "{error}");
+    assert!(
+        error.contains("machine learning data for some selected files could not be downloaded (1)"),
+        "{error}"
+    );
+    assert!(!error.contains("cannot download"), "{error}");
+    let offline = failure(&home.run(&[
+        "--offline",
+        "photos",
+        "file",
+        "list",
+        "--discover",
+        "receipts",
+    ]));
+    assert!(offline.contains("file 3:"), "{offline}");
+    assert!(
+        offline
+            .contains("machine learning data for some selected files has not been downloaded (1)"),
+        "{offline}"
+    );
+
+    consent.assert();
+    statuses.assert();
+    readable.assert();
+}
+
+fn age_shared_checks(home: &TestHome, seconds: i64) {
+    let connection = rusqlite::Connection::open(ml_directory(home).join("sync.db")).unwrap();
+    connection
+        .pragma_update(None, "key", format!("x'{}'", "2a".repeat(32)))
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE shared SET checked=checked-?1 WHERE checked IS NOT NULL",
+            [seconds],
+        )
+        .unwrap();
+}
+
+#[test]
+fn shared_files_are_asked_for_again_a_day_after_the_last_attempt() {
+    let mut server = Server::new();
+    let home = TestHome::new();
+    home.seed(&server.url());
+    let friends_key = Key::generate();
+    server
+        .mock("GET", "/collections/v2")
+        .match_query(Matcher::Any)
+        .with_body(json!({"collections": [shared_album(2, "Friends", &friends_key)]}).to_string())
+        .create();
+    page(
+        &mut server,
+        2,
+        0,
+        json!([friends_file(2, &friends_key, &Key::generate())]),
+        false,
+    )
+    .create();
+    page(&mut server, 2, 10, json!([]), false).create();
+    let consent = consent(&mut server, true, 4);
+    let statuses = statuses(&mut server, 0, &[], 4);
+    let absent = fetch(&mut server, &[2], json!({"pendingIndexFileIDs": [2]}));
+
+    assert_eq!(home.json(&["photos", "discover", "list"]), json!([]));
+    assert_eq!(home.json(&["photos", "discover", "list"]), json!([]));
+    absent.assert();
+    absent.remove();
+    age_shared_checks(&home, 2 * 24 * 60 * 60);
+    let failed = fetch(&mut server, &[2], json!({"errFileIDs": [2]}));
+
+    let rechecked = success(home.run(&["photos", "discover", "list", "--json"]));
+    assert!(
+        String::from_utf8_lossy(&rechecked.stderr)
+            .contains("file 2: the server could not return machine learning data")
+    );
+    let later = success(home.run(&["photos", "discover", "list", "--json"]));
+    assert_eq!(String::from_utf8_lossy(&later.stderr), "");
+
+    consent.assert();
+    statuses.assert();
+    failed.assert();
+}
+
 #[test]
 fn revoked_consent_removes_discover_data_when_data_db_cannot_open() {
     let mut server = Server::new();

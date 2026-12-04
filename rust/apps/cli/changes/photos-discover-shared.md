@@ -1,0 +1,1 @@
+- Discover in the Photos CLI now includes files others share with you.
