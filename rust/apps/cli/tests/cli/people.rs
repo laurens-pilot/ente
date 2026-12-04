@@ -155,10 +155,16 @@ fn person_selection_prefers_ids_and_matches_names_of_unreadable_records() {
     ];
     let diff = page(&mut server, 0, &rows, 1);
 
+    let output = home.run(&["photos", "file", "list", "--person", "ada", "--json"]);
+    let error = failure(&output);
     assert_eq!(
-        home.json(&["photos", "file", "list", "--person", "ada"]),
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
         json!([])
     );
+    for id in ["ada-unreadable", "nameless-unreadable", "numbered"] {
+        assert!(error.contains(&format!("person {id}:")), "{error}");
+    }
+    assert!(error.contains("file results are incomplete"), "{error}");
     let offline = |selector: &str| {
         failure(&home.run(&["--offline", "photos", "file", "list", "--person", selector]))
     };

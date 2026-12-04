@@ -1,6 +1,6 @@
 use std::{cmp::Reverse, collections::BTreeSet};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, bail, ensure};
 use ente_core::Session;
 use ente_photos::{
     people::{self, Person},
@@ -84,23 +84,15 @@ pub fn list(
     as_json: bool,
 ) -> Result<()> {
     let library = replica.file_ids(album)?;
+    let records = records(replica.db, &mut incomplete)?;
+    let files = people::person_files(records.iter().map(Record::entry));
     let mut people = Vec::new();
-    for entry in read(replica.db)? {
-        match entry.person {
-            Ok(person) => {
-                let file_count = person
-                    .file_ids()
-                    .iter()
-                    .filter(|id| library.contains(id))
-                    .count();
-                if file_count > 0 {
-                    people.push(PersonView::new(entry.id, person, file_count));
-                }
-            }
-            Err(error) => {
-                eprintln!("person {}: {error:#}", escape_controls(&entry.id));
-                incomplete = true;
-            }
+    for record in records {
+        let file_count = files.get(&record.id).map_or(0, |ids| {
+            ids.iter().filter(|id| library.contains(id)).count()
+        });
+        if file_count > 0 {
+            people.push(PersonView::new(record.id, record.person, file_count));
         }
     }
     people.sort_by(|a, b| {
@@ -111,11 +103,11 @@ pub fn list(
     Ok(())
 }
 
-pub fn file_ids(db: &Db, selector: &str) -> Result<BTreeSet<i64>> {
+pub fn file_ids(db: &Db, selector: &str, incomplete: &mut bool) -> Result<BTreeSet<i64>> {
     let entries = read(db)?;
     let by_id = entries.iter().any(|entry| entry.id == selector);
     let matches = entries
-        .into_iter()
+        .iter()
         .filter(|entry| {
             if by_id {
                 entry.id == selector
@@ -133,10 +125,14 @@ pub fn file_ids(db: &Db, selector: &str) -> Result<BTreeSet<i64>> {
                 .unwrap_or_else(|| "unavailable".to_owned()),
         )
     })?;
-    let person = entry
-        .person
-        .with_context(|| format!("person {}", escape_controls(&entry.id)))?;
-    Ok(person.file_ids())
+    if let Err(error) = &entry.person {
+        bail!("person {}: {error:#}", escape_controls(&entry.id));
+    }
+    let id = entry.id.clone();
+    let records = readable(entries, incomplete);
+    Ok(people::person_files(records.iter().map(Record::entry))
+        .remove(&id)
+        .unwrap_or_default())
 }
 
 pub struct Record {
@@ -151,8 +147,12 @@ pub fn by_file(db: &Db, incomplete: &mut bool) -> Result<People> {
 }
 
 pub fn records(db: &Db, incomplete: &mut bool) -> Result<Vec<Record>> {
+    Ok(readable(read(db)?, incomplete))
+}
+
+fn readable(entries: Vec<Entry>, incomplete: &mut bool) -> Vec<Record> {
     let mut records = Vec::new();
-    for entry in read(db)? {
+    for entry in entries {
         match entry.person {
             Ok(person) => records.push(Record {
                 id: entry.id,
@@ -165,7 +165,7 @@ pub fn records(db: &Db, incomplete: &mut bool) -> Result<Vec<Record>> {
             }
         }
     }
-    Ok(records)
+    records
 }
 
 impl Record {

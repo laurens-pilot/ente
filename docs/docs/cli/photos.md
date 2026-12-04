@@ -158,9 +158,9 @@ ente photos person list --album Holidays
 ente photos file list --person "Ada Lovelace"
 ```
 
-`person list` shows the people saved in Ente Photos with the number of files each one is in, most first. A person's files are the photos and videos assigned to them in the Ente apps, including files in hidden albums. People with none of their files in the selected albums are left out. Hidden and ignored people are listed too, with `HIDDEN` set to `yes`. `people` is an alias for `person`.
+`person list` shows the people saved in Ente Photos with the number of files each one is in, most first. A person's files are the photos and videos assigned to them in the Ente apps, including files in hidden albums. A face that two people claim counts only for the one the Ente apps show it under. People with none of their files in the selected albums are left out. Hidden and ignored people are listed too, with `HIDDEN` set to `yes`. `people` is an alias for `person`.
 
-`--person` keeps the files of the person with that ID or exact, case-sensitive name; when several people share a name, the CLI lists the candidates and you pick an ID. It combines with the other filters.
+`--person` keeps the files of the person with that ID or exact, case-sensitive name; when several people share a name, the CLI lists the candidates and you pick an ID. It combines with the other filters. If some person records cannot be read, the CLI reports them, still lists the files and exits with an error.
 
 People need machine learning to be on for your account; turn it on in the Ente Photos app under `Settings > Machine learning`. The CLI reads the people the Ente apps created and does not recognize faces itself. It checks the setting whenever it refreshes people, and if machine learning is off, it removes the people and machine learning data it synced and stops with an error.
 

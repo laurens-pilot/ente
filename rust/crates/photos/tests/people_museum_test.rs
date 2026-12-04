@@ -66,7 +66,10 @@ async fn run(museum: &Museum) -> TestResult {
     let person = people::Person::from_json(&remote.data)?;
     assert_eq!(person.name, "Ada");
     assert!(!person.hidden);
-    assert_eq!(person.file_ids(), BTreeSet::from([101, 102, 104]));
+    assert_eq!(
+        people::person_files([(ada.as_str(), remote.updated_at, &person)])[&ada],
+        BTreeSet::from([101, 102, 104])
+    );
 
     let caught_up = people::diff(&owner, page.cursor).await?;
     assert!(caught_up.updated.is_empty() && caught_up.deleted.is_empty());

@@ -84,18 +84,6 @@ impl Person {
     pub fn is_named(&self) -> bool {
         !is_placeholder_name(&self.name)
     }
-
-    pub fn file_ids(&self) -> BTreeSet<i64> {
-        let rejected: HashSet<&str> = self.rejected_face_ids.iter().map(String::as_str).collect();
-        self.clusters
-            .iter()
-            .flat_map(|cluster| &cluster.face_ids)
-            .map(String::as_str)
-            .filter(|face_id| !rejected.contains(face_id))
-            .filter_map(try_file_id_from_face_id)
-            .chain(self.manually_assigned.iter().copied())
-            .collect()
-    }
 }
 
 fn is_placeholder_name(name: &str) -> bool {
@@ -186,6 +174,20 @@ pub fn file_people<'a>(
         }
     }
     by_file
+}
+
+pub fn person_files<'a>(
+    people: impl IntoIterator<Item = (&'a str, i64, &'a Person)>,
+) -> HashMap<String, BTreeSet<i64>> {
+    let people: Vec<_> = people.into_iter().collect();
+    let links = person_links(people.iter().copied());
+    let mut by_person: HashMap<String, BTreeSet<i64>> = HashMap::new();
+    for (file_id, person_ids) in file_people(&links, people) {
+        for person_id in person_ids {
+            by_person.entry(person_id).or_default().insert(file_id);
+        }
+    }
+    by_person
 }
 
 pub async fn diff(session: &Session, since: i64) -> Result<Page> {
@@ -559,7 +561,28 @@ mod tests {
             "rejectedFaceIDs": ["11_a", "13_a", "99_a"],
             "manuallyAssigned": [14, 10],
         }));
-        assert_eq!(parsed.file_ids(), BTreeSet::from([10, 12, 14]));
+        assert_eq!(
+            person_files([("ada", 1, &parsed)])["ada"],
+            BTreeSet::from([10, 12, 14])
+        );
+    }
+
+    #[test]
+    fn person_files_leave_out_faces_an_earlier_person_claimed() {
+        let ignored = person(json!({
+            "name": "",
+            "isHidden": true,
+            "assigned": [{"id": "c1", "faces": ["10_a"]}],
+        }));
+        let bob = person(json!({
+            "name": "Bob",
+            "assigned": [{"id": "c2", "faces": ["10_a", "11_a"]}],
+            "manuallyAssigned": [12],
+        }));
+        let files = person_files([("bob", 9, &bob), ("ignored", 1, &ignored)]);
+
+        assert_eq!(files["ignored"], BTreeSet::from([10]));
+        assert_eq!(files["bob"], BTreeSet::from([11, 12]));
     }
 
     #[test]
@@ -672,7 +695,10 @@ mod tests {
             "assigned": [{"id": "c1", "faces": ["10_a", "10_b"]}],
             "rejectedFaceIDs": ["10_a"],
         }));
-        assert_eq!(parsed.file_ids(), BTreeSet::from([10]));
+        assert_eq!(
+            person_files([("ada", 1, &parsed)])["ada"],
+            BTreeSet::from([10])
+        );
     }
 
     #[test]

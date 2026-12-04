@@ -339,7 +339,7 @@ async fn file(
         FileCommand::List { query, .. } => query
             .person
             .as_deref()
-            .map(|selector| people::file_ids(replica.db, selector))
+            .map(|selector| people::file_ids(replica.db, selector, &mut incomplete))
             .transpose()?,
         _ => None,
     };

@@ -816,7 +816,7 @@ pub struct FileQuery {
         long,
         value_name = "PERSON",
         help = "Include files of a person, given by ID or exact name",
-        long_help = "Include files of the person with this ID or exact name, as `person list` shows them; hidden people can be selected too. Requires machine learning to be on for your account; see `person list --help`."
+        long_help = "Include files of the person with this ID or exact name, as `person list` shows them; hidden people can be selected too. Person records that cannot be read are reported and make the command exit with an error. Requires machine learning to be on for your account; see `person list --help`."
     )]
     pub person: Option<String>,
     #[arg(
@@ -902,6 +902,7 @@ Lists the people saved in Ente Photos with the most files first, including hidde
 Requires machine learning to be on for your account in the Ente Photos app;
 when it is off, the people and machine learning data synced to this device are removed.
 A person's files are the photos and videos you assigned to them in Ente Photos, including files in hidden albums.
+A face that two people claim counts only for the one Ente Photos shows it under.
 People with none of their files in the selected albums are left out.
 With --json, returns an array. Fields: id, name (strings); hidden (boolean); fileCount (integer).
 

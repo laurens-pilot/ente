@@ -226,6 +226,19 @@ fn ml_export_writes_own_files_with_faces_people_and_optional_embeddings() {
     synced.assert();
     downloaded.assert();
 
+    assert_eq!(
+        home.json(&["--offline", "photos", "file", "list", "--person", "bob"]),
+        json!([])
+    );
+    assert_eq!(
+        home.json(&["--offline", "photos", "person", "list"]),
+        json!([
+            {"id": "ignored", "name": "", "hidden": true, "fileCount": 3},
+            {"id": "ada", "name": "Ada", "hidden": false, "fileCount": 2},
+            {"id": "grace", "name": "Grace", "hidden": true, "fileCount": 2},
+        ])
+    );
+
     let int8 = lines(&success(home.run(&[
         "--offline",
         "photos",
