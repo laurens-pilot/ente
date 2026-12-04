@@ -1,4 +1,4 @@
-use crate::color::linear_to_srgb;
+use crate::display::color::linear_to_srgb;
 
 const ENCODE_STEPS: usize = 4096;
 
@@ -12,7 +12,7 @@ impl ColourCube {
     pub(crate) fn new(size: usize, map: impl Fn([f32; 3]) -> [f32; 3]) -> Self {
         let size = size.max(2);
         let last = (size - 1) as f32;
-        let decode = |index: usize| crate::color::srgb_to_linear(index as f32 / last);
+        let decode = |index: usize| crate::display::color::srgb_to_linear(index as f32 / last);
         let mut nodes = Vec::with_capacity(size * size * size);
         for r in 0..size {
             for g in 0..size {
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn nodes_are_hit_exactly() {
         let cube = ColourCube::new(5, |[r, g, b]| [g, b, r * r]);
-        let node = crate::color::srgb_to_linear(0.5);
+        let node = crate::display::color::srgb_to_linear(0.5);
         let mut pixel = [node, 1.0, 0.0];
         cube.apply(&mut pixel);
         assert!((pixel[0] - 1.0).abs() < 1e-3 && pixel[1].abs() < 1e-3);

@@ -69,7 +69,7 @@ fn encode(
 }
 
 fn decode(bytes: &[u8], width: u32, height: u32) -> Result<Canvas, ImageError> {
-    decode_original(&mut &bytes[..], width, height)
+    decode_jpeg(&mut &bytes[..], width, height)
 }
 
 fn pixels(source: &mut dyn RowSource) -> Vec<u8> {

@@ -14,10 +14,9 @@ use std::{
 
 use chrono::{DateTime, Datelike, FixedOffset, Timelike};
 use ente_frame::{
-    Client, Controller, IST_UTC_OFFSET_MINUTES, PanelProfile, Press, Screen, Settings, Status,
-    Wake,
+    Client, Controller, Frame, IST_UTC_OFFSET_MINUTES, PanelProfile, Press, Screen, Settings,
+    Status, Wake,
     controller::{Clock, Display, Event, Network, PAIRING_KEY, PlatformError, Report, Storage},
-    panel::Frame,
 };
 use serde_json::{Map, Value};
 
@@ -289,11 +288,11 @@ impl Report for Sim {
                 source,
                 width,
                 height,
-                fetched_in,
+                loaded_in,
                 rendered_in,
             } => format!(
-                "file {id}: {source:?} {width}x{height}, fetched {} ms, rendered {} ms",
-                fetched_in.as_millis(),
+                "file {id}: {source:?} {width}x{height}, loaded {} ms, rendered {} ms",
+                loaded_in.as_millis(),
                 rendered_in.as_millis()
             ),
             other => format!("{other:?}"),

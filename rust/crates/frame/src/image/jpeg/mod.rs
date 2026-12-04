@@ -12,8 +12,8 @@ use super::{ImageError, centre_crop, resample::Span};
 use canvas::{CanvasBuilder, Layout, PlaneGeometry};
 use markers::{Frame, Input};
 
-pub const MAX_ORIGINAL_DIMENSION: u32 = 16_384;
-pub const MAX_ORIGINAL_PIXELS: u64 = 64 * 1024 * 1024;
+pub const MAX_JPEG_DIMENSION: u32 = 16_384;
+pub const MAX_JPEG_PIXELS: u64 = 64 * 1024 * 1024;
 
 const REDUCTIONS: [u32; 4] = [8, 4, 2, 1];
 
@@ -29,17 +29,13 @@ pub enum JpegError {
     Malformed(&'static str),
     #[error("the JPEG ends early")]
     Truncated,
-    #[error("a {width}x{height} JPEG exceeds the original decode limit")]
+    #[error("a {width}x{height} JPEG exceeds the decode limit")]
     TooLarge { width: u32, height: u32 },
     #[error("reading the JPEG failed: {0}")]
     Read(#[from] std::io::Error),
 }
 
-pub fn decode_original(
-    reader: &mut dyn Read,
-    width: u32,
-    height: u32,
-) -> Result<Canvas, ImageError> {
+pub fn decode_jpeg(reader: &mut dyn Read, width: u32, height: u32) -> Result<Canvas, ImageError> {
     if width == 0 || height == 0 {
         return Err(ImageError::Empty);
     }

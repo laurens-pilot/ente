@@ -1,4 +1,4 @@
-use crate::color::{CubeRoot, LinearRgb, Oklab};
+use crate::display::color::{CubeRoot, LinearRgb, Oklab};
 
 const PAD: usize = 2;
 const ERROR_LIMIT: f32 = 0.05;
@@ -92,7 +92,7 @@ impl Ditherer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Panel, panel::Ink};
+    use crate::{Ink, Panel};
 
     fn dither(colour: [f32; 3], width: u32, height: u32) -> Vec<u8> {
         let profile = Panel::Spectra6In13_3.profile();

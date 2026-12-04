@@ -4,8 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ente_frame::controller::{
     Clock, Display, Event, Network, PlatformError, Report, Storage, Unpairing,
 };
-use ente_frame::panel::Frame;
-use ente_frame::{Press, Screen, Wake};
+use ente_frame::{Frame, Press, Screen, Wake};
 use log::{error, info, warn};
 
 use crate::board::Board;
@@ -162,7 +161,7 @@ impl Report for Hardware {
                 source,
                 width,
                 height,
-                fetched_in,
+                loaded_in,
                 rendered_in,
             } => {
                 let now = Memory::now();
@@ -170,8 +169,8 @@ impl Report for Hardware {
                     format!("; {}", now.peak_since(&start))
                 });
                 info!(
-                    "File {id} {source:?} {width}x{height}: fetched in {} ms, rendered in {} ms{peak}; {now}",
-                    fetched_in.as_millis(),
+                    "File {id} {source:?} {width}x{height}: loaded in {} ms, rendered in {} ms{peak}; {now}",
+                    loaded_in.as_millis(),
                     rendered_in.as_millis()
                 );
             }

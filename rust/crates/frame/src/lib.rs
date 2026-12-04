@@ -1,28 +1,23 @@
-mod client;
-mod color;
+mod album;
+mod cast;
 pub mod controller;
+mod display;
 mod error;
 pub mod image;
-mod library;
-mod pairing;
-pub mod panel;
-mod picker;
+mod photo;
 pub mod record;
-mod remote;
-mod schedule;
-mod screen;
 mod secret;
-pub mod transport;
 
-pub use client::{Client, DEFAULT_ENDPOINT, Shown, Source, SyncSummary};
+pub use album::{
+    Counts, IST_UTC_OFFSET_MINUTES, Kind, Library, LocalTime, Original, Photo, Picker,
+    slot_delay_minutes,
+};
+pub use cast::{Client, DEFAULT_ENDPOINT, Pairing, PairingStatus, SyncSummary, transport};
 pub use controller::{Controller, Press, Screen, Settings, Wake};
+pub use display::{
+    Frame, Ink, Orientation, PaletteEntry, Panel, PanelProfile, Rotation, Status, pairing_screen,
+    status_screen,
+};
 pub use ente_cast::ReceiverCredentials;
 pub use error::{Error, Result};
-pub use library::{Counts, Kind, Library, MAX_ORIGINAL_BYTES, Original, Photo};
-pub use pairing::{PAIRING_CODE_LIFETIME_SECONDS, Pairing, PairingStatus};
-pub use panel::{Orientation, Panel, PanelProfile, Rotation};
-pub use picker::Picker;
-pub use schedule::{
-    DAILY_SLOT_MINUTES, IST_UTC_OFFSET_MINUTES, LocalTime, SLOT_SPREAD_MINUTES, slot_delay_minutes,
-};
-pub use screen::{Status, pairing_screen, status_screen};
+pub use photo::{Shown, Source, render_photo};

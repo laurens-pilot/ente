@@ -4,7 +4,8 @@ use chrono::{Datelike, NaiveDate};
 use ente_core::crypto::{Header, Key};
 use serde::{Deserialize, Serialize};
 
-use crate::{LocalTime, Orientation, PanelProfile, Result, schedule::local_date, secret::Secret};
+use super::schedule::local_date;
+use crate::{LocalTime, Orientation, PanelProfile, Result, secret::Secret};
 
 const ON_THIS_DAY_WINDOW_DAYS: i64 = 3;
 pub const MAX_ORIGINAL_BYTES: u64 = 16 * 1024 * 1024;

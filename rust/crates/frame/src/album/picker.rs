@@ -92,7 +92,7 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::tests::{micros, noon, photo};
+    use crate::album::library::tests::{micros, noon, photo};
 
     fn library(photos: impl IntoIterator<Item = Photo>) -> Library {
         let mut library = Library::default();

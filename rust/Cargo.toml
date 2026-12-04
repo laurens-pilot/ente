@@ -74,7 +74,6 @@ ente-core = { path = "crates/core" }
 ente-ensu = { path = "crates/ensu" }
 ente-ensu-crypto = { path = "crates/ensu-crypto" }
 ente-exif = { path = "crates/exif" }
-ente-frame = { path = "crates/frame" }
 ente-frb-lib = { path = "bindings/frb/lib" }
 ente-frb-log = { path = "bindings/frb/log" }
 ente-image = { path = "crates/image" }

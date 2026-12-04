@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use crate::color::{self, Lab, LinearRgb};
+use super::color::{self, Lab, LinearRgb};
 
 const NIBBLE: u8 = 0x0f;
 

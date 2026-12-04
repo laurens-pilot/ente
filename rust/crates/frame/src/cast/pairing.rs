@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Result, secret::Secret};
 
-pub const PAIRING_CODE_LIFETIME_SECONDS: u64 = 60 * 60;
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pairing {

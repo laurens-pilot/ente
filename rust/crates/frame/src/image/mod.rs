@@ -4,19 +4,17 @@ mod exif;
 mod gamut;
 #[cfg(feature = "heic")]
 mod heic;
-mod original;
+mod jpeg;
 mod resample;
 mod source;
 mod tone;
 
 #[cfg(feature = "heic")]
 pub use heic::{HeicImage, decode_heic, read_heic};
-pub use original::{
-    Canvas, JpegError, MAX_ORIGINAL_DIMENSION, MAX_ORIGINAL_PIXELS, decode_original,
-};
+pub use jpeg::{Canvas, JpegError, MAX_JPEG_DIMENSION, MAX_JPEG_PIXELS, decode_jpeg};
 pub use source::{ExifOrientation, Generated, RowSource};
 
-use crate::panel::{Frame, Ink, PanelProfile};
+use crate::display::{Frame, Ink, PanelProfile};
 use cube::ColourCube;
 use dither::Ditherer;
 use gamut::Gamut;
@@ -35,24 +33,6 @@ pub enum ImageError {
     RowOutOfBounds,
     #[error(transparent)]
     Jpeg(#[from] JpegError),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Rendered {
-    pub frame: Frame,
-    pub source_width: u32,
-    pub source_height: u32,
-}
-
-pub fn render_jpeg(jpeg: &[u8], profile: &PanelProfile) -> Result<Rendered, ImageError> {
-    let mut canvas = decode_original(&mut &jpeg[..], profile.width, profile.height)?;
-    let frame = render(&mut canvas, profile)?;
-    let (source_width, source_height) = canvas.source_size();
-    Ok(Rendered {
-        frame,
-        source_width,
-        source_height,
-    })
 }
 
 pub fn render(source: &mut dyn RowSource, profile: &PanelProfile) -> Result<Frame, ImageError> {
@@ -129,7 +109,7 @@ pub(crate) fn centre_crop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::{Ink, Panel};
+    use crate::display::Panel;
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9

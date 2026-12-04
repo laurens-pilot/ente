@@ -9,7 +9,7 @@ use ente_core::{
 };
 use ente_frame::{
     Client, Error, Kind, Library, LocalTime, Pairing, PairingStatus, Panel, Picker,
-    ReceiverCredentials, Source, image::render_jpeg,
+    ReceiverCredentials, Source, render_photo,
 };
 use http::BlockingTransport;
 use jpeg_encoder::{ColorType, Encoder};
@@ -181,7 +181,8 @@ impl OriginalCase {
 
     fn render(&self) -> ente_frame::Result<ente_frame::Shown> {
         let photo = self.library.photo(7).unwrap();
-        client(&self.server).render_photo(
+        render_photo(
+            &mut client(&self.server),
             &self.album.pairing,
             photo,
             &Panel::Spectra6In13_3.profile(),
@@ -402,10 +403,6 @@ fn downloads_and_decrypts_thumbnails_without_leaking_the_token() {
     assert_eq!(client.thumbnail(&album.pairing, &photo).unwrap(), original);
     signed.assert();
     object.assert();
-
-    let rendered = render_jpeg(&original, &Panel::Spectra6In13_3.profile()).unwrap();
-    assert_eq!(rendered.frame.bytes.len(), 960_000);
-    assert_eq!((rendered.source_width, rendered.source_height), (64, 48));
 }
 
 #[test]
@@ -485,15 +482,15 @@ fn end_to_end_slice_renders_a_picked_photo() {
     let mut client = client(&server);
     let mut library = Library::default();
     client.sync(&album.pairing, &mut library).unwrap();
-    let profile = Panel::Spectra6In13_3.profile();
+    let profile = Panel::Spectra6In7_3.profile();
     let now = LocalTime::ist(1_795_000_000);
     let mut picker = Picker::new(5);
     let mut shown = Vec::new();
     for _ in 0..3 {
         let id = picker.next(&library, &now, profile.orientation()).unwrap();
         let photo = library.photo(id).unwrap().clone();
-        let rendered =
-            render_jpeg(&client.thumbnail(&album.pairing, &photo).unwrap(), &profile).unwrap();
+        let rendered = render_photo(&mut client, &album.pairing, &photo, &profile).unwrap();
+        assert_eq!(rendered.source, Source::Thumbnail);
         library.record_dimensions(id, rendered.source_width, rendered.source_height);
         assert_eq!(rendered.frame.bytes.len(), profile.frame_bytes());
         shown.push(id);
@@ -509,11 +506,8 @@ fn renders_originals_without_leaking_the_token() {
     let shown = case.render().unwrap();
     assert_eq!(shown.source, Source::Original);
     assert!(shown.fallback.is_none());
-    assert_eq!(
-        (shown.rendered.source_width, shown.rendered.source_height),
-        (600, 800)
-    );
-    assert_eq!(shown.rendered.frame.bytes.len(), 960_000);
+    assert_eq!((shown.source_width, shown.source_height), (600, 800));
+    assert_eq!(shown.frame.bytes.len(), 960_000);
     case.download.assert();
     case.thumbnail.expect(0).assert();
 }
@@ -537,7 +531,7 @@ fn falls_back_to_the_thumbnail_when_the_original_fails() {
         assert_eq!(shown.source, Source::Thumbnail, "{name}");
         assert!(shown.fallback.is_some(), "{name}");
         assert_eq!(
-            (shown.rendered.source_width, shown.rendered.source_height),
+            (shown.source_width, shown.source_height),
             (96, 128),
             "{name}"
         );
@@ -593,11 +587,8 @@ fn renders_heic_originals() {
     let shown = case.render().unwrap();
     assert_eq!(shown.source, Source::Original);
     assert!(shown.fallback.is_none());
-    assert_eq!(
-        (shown.rendered.source_width, shown.rendered.source_height),
-        (1024, 1024)
-    );
-    assert_eq!(shown.rendered.frame.bytes.len(), 960_000);
+    assert_eq!((shown.source_width, shown.source_height), (1024, 1024));
+    assert_eq!(shown.frame.bytes.len(), 960_000);
     case.download.assert();
     case.thumbnail.expect(0).assert();
 }

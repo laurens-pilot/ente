@@ -3,9 +3,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Client, Counts, Error, Library, LocalTime, Pairing, PairingStatus, PanelProfile, Picker,
-    ReceiverCredentials, Result, Source, Status, SyncSummary, pairing_screen, panel::Frame,
-    record::crc32, status_screen, transport::Transport,
+    Client, Counts, Error, Frame, Library, LocalTime, Pairing, PairingStatus, PanelProfile, Picker,
+    ReceiverCredentials, Result, Source, Status, SyncSummary, pairing_screen, record::crc32,
+    render_photo, status_screen, transport::Transport,
 };
 
 pub const PAIRING_KEY: &str = "pairing";
@@ -137,7 +137,7 @@ pub enum Event<'a> {
         source: Source,
         width: u32,
         height: u32,
-        fetched_in: Duration,
+        loaded_in: Duration,
         rendered_in: Duration,
     },
     OriginalFailed {
@@ -469,13 +469,10 @@ impl<T: Transport, P: Platform> Controller<T, P> {
                 continue;
             };
             self.platform.report(&Event::Fetching { id });
-            let rendered = self
-                .client
-                .render_photo(pairing, &photo, &self.settings.profile);
+            let rendered = render_photo(&mut self.client, pairing, &photo, &self.settings.profile);
             match rendered {
                 Ok(shown) => {
-                    let (width, height) =
-                        (shown.rendered.source_width, shown.rendered.source_height);
+                    let (width, height) = (shown.source_width, shown.source_height);
                     self.progress.library.record_dimensions(id, width, height);
                     if let Some(error) = &shown.fallback {
                         self.platform.report(&Event::OriginalFailed { id, error });
@@ -485,10 +482,10 @@ impl<T: Transport, P: Platform> Controller<T, P> {
                         source: shown.source,
                         width,
                         height,
-                        fetched_in: shown.fetched_in,
+                        loaded_in: shown.loaded_in,
                         rendered_in: shown.rendered_in,
                     });
-                    self.show(&shown.rendered.frame, Screen::Photo { id });
+                    self.show(&shown.frame, Screen::Photo { id });
                     self.progress.showing = Some(Showing {
                         id,
                         slot: now.current_slot(),

@@ -1,5 +1,5 @@
 use super::{ImageError, RowSource};
-use crate::color::srgb_to_linear_table;
+use crate::display::color::srgb_to_linear_table;
 
 const SUPPORT: f64 = 2.0;
 const MITCHELL_B: f64 = 1.0 / 3.0;
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn flat_colour_stays_flat_in_linear_light() {
         let mut source = Generated::new(7, 5, |_, _| [128, 64, 255]);
-        let expected = [128u8, 64, 255].map(crate::color::srgb8_to_linear);
+        let expected = [128u8, 64, 255].map(crate::display::color::srgb8_to_linear);
         for row in resample(&mut source, (full(7), full(5)), 23, 11) {
             for pixel in row.chunks(3) {
                 for (value, expected) in pixel.iter().zip(expected) {

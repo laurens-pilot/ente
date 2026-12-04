@@ -2,9 +2,9 @@ use chrono::{DateTime, NaiveDate};
 
 pub const IST_UTC_OFFSET_MINUTES: i32 = 5 * 60 + 30;
 
-pub const DAILY_SLOT_MINUTES: [i64; 2] = [2 * 60, 14 * 60];
+const DAILY_SLOT_MINUTES: [i64; 2] = [2 * 60, 14 * 60];
 
-pub const SLOT_SPREAD_MINUTES: i64 = 60;
+const SLOT_SPREAD_MINUTES: i64 = 60;
 
 const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
 

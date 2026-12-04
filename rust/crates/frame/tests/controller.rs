@@ -7,12 +7,11 @@ use std::collections::{BTreeMap, VecDeque};
 
 use chrono::{FixedOffset, TimeZone};
 use ente_frame::{
-    Client, Controller, IST_UTC_OFFSET_MINUTES, Panel, PanelProfile, Press, Screen, Settings,
-    Status, Wake,
+    Client, Controller, Frame, IST_UTC_OFFSET_MINUTES, Panel, PanelProfile, Press, Screen,
+    Settings, Status, Wake,
     controller::{
         Clock, Display, Event, Network, PAIRING_KEY, PROGRESS_KEY, PlatformError, Report, Storage,
     },
-    panel::Frame,
 };
 use museum::{Museum, MuseumTransport, Upload, jpeg};
 

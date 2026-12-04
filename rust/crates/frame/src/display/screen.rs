@@ -3,13 +3,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
-    panel::{Frame, Ink, PanelProfile},
+    display::{Frame, Ink, PanelProfile},
 };
 
 const DISPLAY_FONT: &[u8] =
-    include_bytes!("../../../../mobile/packages/ente_components/fonts/Inter-Bold.ttf");
+    include_bytes!("../../../../../mobile/packages/ente_components/fonts/Inter-Bold.ttf");
 const TEXT_FONT: &[u8] =
-    include_bytes!("../../../../mobile/packages/ente_components/fonts/Inter-SemiBold.ttf");
+    include_bytes!("../../../../../mobile/packages/ente_components/fonts/Inter-SemiBold.ttf");
 
 const STEPS: [&str; 4] = [
     "Open Ente Photos",
@@ -381,7 +381,7 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::{Panel, Rotation};
+    use crate::display::{Panel, Rotation};
 
     fn profiles() -> Vec<PanelProfile> {
         let mut profiles: Vec<PanelProfile> =

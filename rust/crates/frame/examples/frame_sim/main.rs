@@ -12,12 +12,10 @@ use std::{
 };
 
 use ente_frame::{
-    Client, DEFAULT_ENDPOINT, Library, LocalTime, Pairing, PairingStatus, Panel, PanelProfile,
-    Picker, ReceiverCredentials, Rotation, Status,
-    image::{RowSource, decode_original},
-    pairing_screen,
-    panel::Frame,
-    status_screen,
+    Client, DEFAULT_ENDPOINT, Frame, Library, LocalTime, Pairing, PairingStatus, Panel,
+    PanelProfile, Picker, ReceiverCredentials, Rotation, Status,
+    image::{RowSource, decode_jpeg},
+    pairing_screen, render_photo, status_screen,
 };
 use http::BlockingTransport;
 use serde::{Deserialize, Serialize};
@@ -368,36 +366,35 @@ fn render(options: &Options) -> Outcome {
         let Some(photo) = state.library.photo(id).cloned() else {
             continue;
         };
-        let shown = match client.render_photo(&pairing, &photo, &profile) {
+        let shown = match render_photo(&mut client, &pairing, &photo, &profile) {
             Ok(shown) => shown,
             Err(error) => {
                 eprintln!("Skipping file {id}: {error}");
                 continue;
             }
         };
-        let rendered = &shown.rendered;
         state
             .library
-            .record_dimensions(id, rendered.source_width, rendered.source_height);
+            .record_dimensions(id, shown.source_width, shown.source_height);
         let stem = format!("{index:02}-{id}");
         write_frame(
             &out.join(format!("{stem}-panel.png")),
             &profile,
-            &rendered.frame,
+            &shown.frame,
         )?;
-        fs::write(out.join(format!("{stem}.bin")), &rendered.frame.bytes)?;
+        fs::write(out.join(format!("{stem}.bin")), &shown.frame.bytes)?;
         println!(
-            "{stem}: {:?} {}x{}{} -> {}, fetched in {} ms, rendered in {} ms{}",
+            "{stem}: {:?} {}x{}{} -> {}, loaded in {} ms, rendered in {} ms{}",
             shown.source,
-            rendered.source_width,
-            rendered.source_height,
+            shown.source_width,
+            shown.source_height,
             if photo.is_on_this_day(&now) {
                 " (on this day)"
             } else {
                 ""
             },
             options.panel.id(),
-            shown.fetched_in.as_millis(),
+            shown.loaded_in.as_millis(),
             shown.rendered_in.as_millis(),
             shown
                 .fallback
@@ -422,11 +419,7 @@ fn decode(options: &Options) -> Outcome {
     let mut canvas = None;
     for _ in 0..options.count.max(1) {
         let started = Instant::now();
-        canvas = Some(decode_original(
-            &mut &jpeg[..],
-            profile.width,
-            profile.height,
-        )?);
+        canvas = Some(decode_jpeg(&mut &jpeg[..], profile.width, profile.height)?);
         fastest = fastest.min(started.elapsed());
     }
     let mut canvas = canvas.ok_or("nothing was decoded")?;

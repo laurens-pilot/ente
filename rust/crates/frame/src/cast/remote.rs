@@ -9,7 +9,7 @@ use serde::{
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 
-use crate::{Error, Kind, Library, Photo, Result, library::Original};
+use crate::{Error, Kind, Library, Original, Photo, Result};
 
 const DELETED_METADATA: &str = "-";
 

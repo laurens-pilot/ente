@@ -1,4 +1,4 @@
-use crate::color::{LinearRgb, Oklab};
+use crate::display::color::{LinearRgb, Oklab};
 
 const CONTRAST: f32 = 0.12;
 const SATURATION: f32 = 1.2;

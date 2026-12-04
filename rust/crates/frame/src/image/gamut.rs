@@ -1,4 +1,4 @@
-use crate::color::LinearRgb;
+use crate::display::color::LinearRgb;
 
 const PLANE_TOLERANCE: f32 = 1e-5;
 

@@ -11,7 +11,7 @@ use std::{
 use ente_core::crypto::{Key, stream};
 use ente_frame::{
     Panel,
-    image::{RowSource, decode_original, render},
+    image::{RowSource, decode_jpeg, render},
 };
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
@@ -74,7 +74,7 @@ fn rendering_a_thumbnail_on_the_13in3_panel_stays_within_the_device_budget() {
     let jpeg = thumbnail(720, 960);
 
     let before_decode = reset_peak();
-    let mut canvas = decode_original(&mut &jpeg[..], profile.width, profile.height).unwrap();
+    let mut canvas = decode_jpeg(&mut &jpeg[..], profile.width, profile.height).unwrap();
     let decode_peak = PEAK.load(Ordering::SeqCst) - before_decode;
     let canvas_bytes = CURRENT.load(Ordering::SeqCst) - before_decode;
 
@@ -124,7 +124,7 @@ fn decoding_a_12_megapixel_original_stays_within_the_device_budget() {
     let jpeg = rotated_original(4032, 3024);
 
     let before_decode = reset_peak();
-    let mut canvas = decode_original(&mut &jpeg[..], profile.width, profile.height).unwrap();
+    let mut canvas = decode_jpeg(&mut &jpeg[..], profile.width, profile.height).unwrap();
     let decode_peak = PEAK.load(Ordering::SeqCst) - before_decode;
     let canvas_bytes = CURRENT.load(Ordering::SeqCst) - before_decode;
 

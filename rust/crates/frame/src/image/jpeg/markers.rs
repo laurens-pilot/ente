@@ -1,7 +1,7 @@
 use std::io::{ErrorKind, Read};
 
 use super::{
-    JpegError, MAX_ORIGINAL_DIMENSION, MAX_ORIGINAL_PIXELS, entropy::Huffman, zigzag::NATURAL_ORDER,
+    JpegError, MAX_JPEG_DIMENSION, MAX_JPEG_PIXELS, entropy::Huffman, zigzag::NATURAL_ORDER,
 };
 use crate::image::{ExifOrientation, exif};
 
@@ -254,9 +254,9 @@ fn read_frame(input: &mut Input<'_>) -> Result<FrameHeader, JpegError> {
     if width == 0 {
         return Err(JpegError::Malformed("zero width"));
     }
-    if width > MAX_ORIGINAL_DIMENSION
-        || height > MAX_ORIGINAL_DIMENSION
-        || u64::from(width) * u64::from(height) > MAX_ORIGINAL_PIXELS
+    if width > MAX_JPEG_DIMENSION
+        || height > MAX_JPEG_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_JPEG_PIXELS
     {
         return Err(JpegError::TooLarge { width, height });
     }

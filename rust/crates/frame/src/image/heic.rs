@@ -5,7 +5,7 @@ use heic_decoder::{
 };
 
 use super::{ImageError, RowSource};
-use crate::library::MAX_HEIC_BYTES;
+use crate::album::MAX_HEIC_BYTES;
 
 const DECODE_MEMORY_BYTES: usize = 6656 * 1024;
 const SMALLEST_SIDE: u32 = 640;

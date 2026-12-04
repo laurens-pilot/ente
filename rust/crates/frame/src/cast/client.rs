@@ -1,7 +1,4 @@
-use std::{
-    io::Read,
-    time::{Duration, Instant},
-};
+use std::io::Read;
 
 use ente_cast::ReceiverCredentials;
 use ente_core::{
@@ -13,13 +10,12 @@ use serde::{
     de::{DeserializeOwned, IgnoredAny},
 };
 
-use crate::{
-    Error, Library, Pairing, PairingStatus, PanelProfile, Photo, Result,
-    image::{Rendered, RowSource, decode_original, render, render_jpeg},
-    library::MAX_ORIGINAL_BYTES,
+use super::{
+    Pairing, PairingStatus,
     remote::{apply_page, decrypt_stream},
     transport::{Method, Request, Response, Transport},
 };
+use crate::{Error, Library, Photo, Result, album::MAX_ORIGINAL_BYTES};
 
 pub const DEFAULT_ENDPOINT: &str = ente_core::urls::PRODUCTION_API_ORIGIN;
 
@@ -40,21 +36,6 @@ pub struct SyncSummary {
     pub invalid: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Source {
-    Original,
-    Thumbnail,
-}
-
-#[derive(Debug)]
-pub struct Shown {
-    pub rendered: Rendered,
-    pub source: Source,
-    pub fallback: Option<Error>,
-    pub fetched_in: Duration,
-    pub rendered_in: Duration,
-}
-
 pub struct Client<T> {
     transport: T,
     endpoint: String,
@@ -66,10 +47,6 @@ impl<T: Transport> Client<T> {
             transport,
             endpoint: endpoint.trim_end_matches('/').to_owned(),
         }
-    }
-
-    pub fn transport_mut(&mut self) -> &mut T {
-        &mut self.transport
     }
 
     pub fn register(&mut self, receiver: &ReceiverCredentials) -> Result<String> {
@@ -194,66 +171,7 @@ impl<T: Transport> Client<T> {
         decrypt_stream(&encrypted, &photo.thumbnail_header()?, &photo.file_key()?)
     }
 
-    pub fn render_photo(
-        &mut self,
-        pairing: &Pairing,
-        photo: &Photo,
-        profile: &PanelProfile,
-    ) -> Result<Shown> {
-        let fallback = if photo.wants_original(profile) {
-            match self.render_original(pairing, photo, profile) {
-                Ok(shown) => return Ok(shown),
-                Err(error) if error.is_unpaired() => return Err(error),
-                Err(error) => Some(error),
-            }
-        } else {
-            None
-        };
-        let started = Instant::now();
-        let jpeg = self.thumbnail(pairing, photo)?;
-        let fetched_in = started.elapsed();
-        let started = Instant::now();
-        let rendered = render_jpeg(&jpeg, profile)?;
-        Ok(Shown {
-            rendered,
-            source: Source::Thumbnail,
-            fallback,
-            fetched_in,
-            rendered_in: started.elapsed(),
-        })
-    }
-
-    fn render_original(
-        &mut self,
-        pairing: &Pairing,
-        photo: &Photo,
-        profile: &PanelProfile,
-    ) -> Result<Shown> {
-        let started = Instant::now();
-        #[cfg(feature = "heic")]
-        if let Some(original) = photo
-            .original
-            .as_ref()
-            .filter(|original| original.is_heic())
-        {
-            let size = original
-                .size
-                .ok_or(Error::InvalidResponse("HEIC original without a size"))?;
-            let heic = self.original(pairing, photo, |plaintext| {
-                Ok(crate::image::read_heic(plaintext, size)?)
-            })?;
-            let mut image = crate::image::decode_heic(&heic, profile.width, profile.height)?;
-            let source_size = image.source_size();
-            return show_original(&mut image, source_size, profile, started);
-        }
-        let mut canvas = self.original(pairing, photo, |plaintext| {
-            Ok(decode_original(plaintext, profile.width, profile.height)?)
-        })?;
-        let source_size = canvas.source_size();
-        show_original(&mut canvas, source_size, profile, started)
-    }
-
-    pub fn original<V>(
+    pub(crate) fn read_original<V>(
         &mut self,
         pairing: &Pairing,
         photo: &Photo,
@@ -333,28 +251,6 @@ impl<T: Transport> Client<T> {
 #[derive(Deserialize)]
 struct SignedUrl {
     url: String,
-}
-
-fn show_original(
-    source: &mut dyn RowSource,
-    (source_width, source_height): (u32, u32),
-    profile: &PanelProfile,
-    started: Instant,
-) -> Result<Shown> {
-    let fetched_in = started.elapsed();
-    let started = Instant::now();
-    let frame = render(source, profile)?;
-    Ok(Shown {
-        rendered: Rendered {
-            frame,
-            source_width,
-            source_height,
-        },
-        source: Source::Original,
-        fallback: None,
-        fetched_in,
-        rendered_in: started.elapsed(),
-    })
 }
 
 fn authenticated_error(response: Response<'_>) -> Error {
