@@ -137,12 +137,14 @@
         ".github/actions/restore-rust-target/**",
         ".github/actions/setup-rust-linux/**",
         ".github/workflows/rust-lint.yml",
+        "mobile/packages/ente_components/fonts/**",
         "rust/**"
     ],
     "rust-test": [
         ".github/actions/restore-rust-target/**",
         ".github/actions/setup-rust-linux/**",
         ".github/workflows/rust-test.yml",
+        "mobile/packages/ente_components/fonts/**",
         "rust/**",
         "server/**"
     ],
