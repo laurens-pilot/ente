@@ -18,6 +18,10 @@ use museum::{Museum, MuseumTransport, Upload, jpeg};
 
 const NETWORK: &str = "Office Wi-Fi";
 
+fn small_panel() -> PanelProfile {
+    PanelProfile::new(128, 296, Panel::Spectra6In7_3.profile().palette().to_vec())
+}
+
 fn at(day: u32, hour: u32, minute: u32) -> i64 {
     FixedOffset::east_opt(IST_UTC_OFFSET_MINUTES * 60)
         .unwrap()
@@ -116,7 +120,7 @@ struct Harness {
 
 impl Harness {
     fn boot(museum: &Museum, device: Device) -> Self {
-        Self::boot_with(museum, device, Panel::Bwry2In9.profile(), false)
+        Self::boot_with(museum, device, small_panel(), false)
     }
 
     fn boot_with(museum: &Museum, device: Device, profile: PanelProfile, originals: bool) -> Self {
@@ -294,7 +298,7 @@ fn shows_a_new_photo_at_each_daily_slot() {
 fn each_frame_shifts_its_slots_by_its_own_delay() {
     let museum = album(3);
     let settings = Settings {
-        profile: Panel::Bwry2In9.profile(),
+        profile: small_panel(),
         originals: false,
         seed: 7,
         slot_delay_minutes: 25,

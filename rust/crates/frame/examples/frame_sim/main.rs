@@ -18,7 +18,6 @@ use ente_frame::{
     pairing_screen,
     panel::Frame,
     status_screen,
-    swatch::swatch,
 };
 use http::BlockingTransport;
 use serde::{Deserialize, Serialize};
@@ -83,14 +82,13 @@ fn run() -> Outcome {
         "sync" => sync(&options),
         "render" => render(&options),
         "decode" => decode(&options),
-        "swatch" => write_swatch(&options),
         "pairing-screen" => write_pairing_screen(&options),
         "status-screens" => write_status_screens(&options),
         "run" => run::run(&options),
         "unpair" => unpair(),
         _ => {
             eprintln!(
-                "usage: frame_sim <pair|sync|render|decode|swatch|pairing-screen|status-screens|run|unpair> [--panel 13in3|7in3|4in26|2in9] [--landscape] [--rotation 0|90|270] [--count N] [--original] [--file JPEG] [--out DIR] [--date YYYY-MM-DD] [--code CODE] [--speed N]"
+                "usage: frame_sim <pair|sync|render|decode|pairing-screen|status-screens|run|unpair> [--panel 13in3|7in3] [--landscape] [--rotation 0|90|270] [--count N] [--original] [--file JPEG] [--out DIR] [--date YYYY-MM-DD] [--code CODE] [--speed N]"
             );
             std::process::exit(2);
         }
@@ -568,39 +566,6 @@ fn write_pairing_screen(options: &Options) -> Outcome {
         frame.height,
         elapsed.as_millis()
     );
-    Ok(())
-}
-
-fn write_swatch(options: &Options) -> Outcome {
-    let out = output_directory(options)?;
-    let profile = options.profile();
-    let swatch = swatch(&profile)?;
-    let stem = options.stem("swatch");
-    write_frame(&out.join(format!("{stem}.png")), &profile, &swatch.frame)?;
-    fs::write(out.join(format!("{stem}.bin")), &swatch.frame.bytes)?;
-    println!("Palette ({}):", options.panel.id());
-    for entry in profile.palette() {
-        println!(
-            "  {:?}: code {:#x}, L*a*b* ({}, {}, {}), preview #{}",
-            entry.ink,
-            entry.code,
-            entry.lab.l,
-            entry.lab.a,
-            entry.lab.b,
-            profile
-                .preview_rgb(entry.code)
-                .iter()
-                .map(|channel| format!("{channel:02x}"))
-                .collect::<String>()
-        );
-    }
-    for (ink, rect) in &swatch.patches {
-        println!(
-            "  patch {ink:?}: x {} y {} w {} h {}",
-            rect.x, rect.y, rect.width, rect.height
-        );
-    }
-    println!("Wrote {}", out.join(format!("{stem}.png")).display());
     Ok(())
 }
 

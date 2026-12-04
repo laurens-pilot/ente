@@ -127,9 +127,9 @@ impl Oklab {
         ])
     }
 
-    pub(crate) fn weighted_distance_squared(self, other: Oklab, chroma_weight: f32) -> f32 {
+    pub(crate) fn distance_squared(self, other: Oklab) -> f32 {
         let (dl, da, db) = (self.l - other.l, self.a - other.a, self.b - other.b);
-        dl * dl + chroma_weight * (da * da + db * db)
+        dl * dl + da * da + db * db
     }
 }
 

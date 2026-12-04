@@ -12,7 +12,6 @@ mod remote;
 mod schedule;
 mod screen;
 mod secret;
-pub mod swatch;
 pub mod transport;
 
 pub use client::{Client, DEFAULT_ENDPOINT, Shown, Source, SyncSummary};

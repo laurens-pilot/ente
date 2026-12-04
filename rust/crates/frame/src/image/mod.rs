@@ -5,8 +5,6 @@ mod exif;
 mod gamut;
 #[cfg(feature = "heic")]
 mod heic;
-mod mixing;
-mod options;
 mod original;
 mod resample;
 mod source;
@@ -15,18 +13,19 @@ mod tone;
 pub use decode::{DecodedImage, MAX_DECODED_PIXELS, decode_jpeg};
 #[cfg(feature = "heic")]
 pub use heic::{HeicImage, decode_heic};
-pub use options::{Filter, GamutMapping, Halftone, InkChoice, Precision, RenderOptions};
 pub use original::{
     Canvas, JpegError, MAX_ORIGINAL_DIMENSION, MAX_ORIGINAL_PIXELS, decode_original,
 };
 pub use source::{ExifOrientation, Generated, Oriented, RowSource};
 
-use crate::panel::{Frame, PanelProfile};
+use crate::panel::{Frame, Ink, PanelProfile};
 use cube::ColourCube;
 use dither::Ditherer;
 use gamut::Gamut;
-use resample::{Kernel, Resampler, Span};
+use resample::{Resampler, Span};
 use tone::ToneMap;
+
+const COLOUR_TABLE_SIZE: usize = 17;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImageError {
@@ -40,25 +39,6 @@ pub enum ImageError {
     RowOutOfBounds,
     #[error(transparent)]
     Jpeg(#[from] JpegError),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Rect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-impl Rect {
-    pub fn full(profile: &PanelProfile) -> Self {
-        Self {
-            x: 0,
-            y: 0,
-            width: profile.width,
-            height: profile.height,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,66 +61,39 @@ pub fn render_jpeg(bytes: &[u8], profile: &PanelProfile) -> Result<Rendered, Ima
 }
 
 pub fn render(source: &mut dyn RowSource, profile: &PanelProfile) -> Result<Frame, ImageError> {
-    render_with(source, profile, &RenderOptions::for_profile(profile))
-}
-
-pub fn render_with(
-    source: &mut dyn RowSource,
-    profile: &PanelProfile,
-    options: &RenderOptions,
-) -> Result<Frame, ImageError> {
-    let mut frame = blank_frame(profile);
-    render_into_with(source, profile, &mut frame, Rect::full(profile), options)?;
+    let (width, height) = (source.width(), source.height());
+    if width == 0 || height == 0 || profile.width == 0 || profile.height == 0 {
+        return Err(ImageError::Empty);
+    }
+    let crop = centre_crop(width, height, profile.width, profile.height);
+    let mut resampler = Resampler::new(width, height, crop, (profile.width, profile.height));
+    let colour = colour_table(profile);
+    let mut ditherer = Ditherer::new(profile.adapted_palette(), profile.width);
+    let mut pixels = vec![0.0; profile.width as usize * 3];
+    let mut indices = vec![0; profile.width as usize];
+    let mut frame = Frame::new(profile, profile.ink_code(Ink::White));
+    for y in 0..profile.height {
+        resampler.row(y, source, &mut pixels)?;
+        for pixel in pixels.as_chunks_mut::<3>().0 {
+            colour.apply(pixel);
+        }
+        ditherer.dither_row(&pixels, &mut indices);
+        for (x, &index) in indices.iter().enumerate() {
+            frame.set(x as u32, y, profile.code(usize::from(index)));
+        }
+    }
     Ok(frame)
 }
 
-pub fn render_into(
-    source: &mut dyn RowSource,
-    profile: &PanelProfile,
-    frame: &mut Frame,
-    region: Rect,
-) -> Result<(), ImageError> {
-    render_into_with(
-        source,
-        profile,
-        frame,
-        region,
-        &RenderOptions::for_profile(profile),
-    )
-}
-
-pub fn render_into_with(
-    source: &mut dyn RowSource,
-    profile: &PanelProfile,
-    frame: &mut Frame,
-    region: Rect,
-    options: &RenderOptions,
-) -> Result<(), ImageError> {
-    let mut pipeline = Pipeline::new(source, profile, region, options)?;
-    pipeline.run(source, profile, frame, region, &mut |_, _| {})
-}
-
-pub fn render_with_target(
-    source: &mut dyn RowSource,
-    profile: &PanelProfile,
-    options: &RenderOptions,
-) -> Result<(Frame, Vec<f32>), ImageError> {
-    let mut frame = blank_frame(profile);
-    let region = Rect::full(profile);
-    let mut target = vec![0.0; region.width as usize * region.height as usize * 3];
-    let row_floats = region.width as usize * 3;
-    let mut pipeline = Pipeline::new(source, profile, region, options)?;
-    pipeline.run(source, profile, &mut frame, region, &mut |y, row| {
-        target[y as usize * row_floats..(y as usize + 1) * row_floats].copy_from_slice(row);
-    })?;
-    Ok((frame, target))
-}
-
-fn blank_frame(profile: &PanelProfile) -> Frame {
-    let white = profile
-        .index_of(crate::panel::Ink::White)
-        .map_or(0, |index| profile.code(index));
-    Frame::new(profile, white)
+fn colour_table(profile: &PanelProfile) -> ColourCube {
+    let palette = profile.adapted_palette();
+    let (tone, gamut) = (ToneMap::new(palette), Gamut::new(palette));
+    ColourCube::new(COLOUR_TABLE_SIZE, |rgb| {
+        let mut pixel = rgb;
+        tone.apply(&mut pixel);
+        gamut.map(&mut pixel);
+        pixel
+    })
 }
 
 pub(crate) fn centre_crop(
@@ -175,97 +128,6 @@ pub(crate) fn centre_crop(
                 length,
             },
         )
-    }
-}
-
-enum Colour {
-    Exact(ToneMap, Gamut),
-    Table(ColourCube),
-}
-
-impl Colour {
-    fn new(profile: &PanelProfile, options: &RenderOptions) -> Self {
-        let palette = profile.adapted_palette();
-        let (tone, gamut) = (ToneMap::new(palette), Gamut::new(palette, options.gamut));
-        match options.precision {
-            Precision::Exact => Self::Exact(tone, gamut),
-            Precision::Table(size) => Self::Table(ColourCube::new(size, |rgb| {
-                let mut pixel = rgb;
-                tone.apply(&mut pixel);
-                gamut.map(&mut pixel);
-                pixel
-            })),
-        }
-    }
-
-    fn apply(&self, pixel: &mut [f32]) {
-        match self {
-            Self::Exact(tone, gamut) => {
-                tone.apply(pixel);
-                gamut.map(pixel);
-            }
-            Self::Table(cube) => cube.apply(pixel),
-        }
-    }
-}
-
-pub(crate) struct Pipeline {
-    resampler: Resampler,
-    colour: Colour,
-    ditherer: Ditherer,
-    pixels: Vec<f32>,
-    indices: Vec<u8>,
-}
-
-impl Pipeline {
-    pub(crate) fn new(
-        source: &dyn RowSource,
-        profile: &PanelProfile,
-        region: Rect,
-        options: &RenderOptions,
-    ) -> Result<Self, ImageError> {
-        let (width, height) = (source.width(), source.height());
-        if width == 0 || height == 0 || region.width == 0 || region.height == 0 {
-            return Err(ImageError::Empty);
-        }
-        let crop = centre_crop(width, height, region.width, region.height);
-        let kernel = Kernel {
-            filter: options.filter,
-            sharpen: f64::from(options.sharpen),
-        };
-        Ok(Self {
-            resampler: Resampler::new(width, height, crop, (region.width, region.height), kernel),
-            colour: Colour::new(profile, options),
-            ditherer: Ditherer::new(profile.adapted_palette(), region.width, *options),
-            pixels: vec![0.0; region.width as usize * 3],
-            indices: vec![0; region.width as usize],
-        })
-    }
-
-    fn run(
-        &mut self,
-        source: &mut dyn RowSource,
-        profile: &PanelProfile,
-        frame: &mut Frame,
-        region: Rect,
-        inspect: &mut dyn FnMut(u32, &[f32]),
-    ) -> Result<(), ImageError> {
-        for y in 0..region.height {
-            self.resampler.row(y, source, &mut self.pixels)?;
-            for pixel in self.pixels.as_chunks_mut::<3>().0 {
-                self.colour.apply(pixel);
-            }
-            inspect(y, &self.pixels);
-            self.ditherer.dither_row(&self.pixels, &mut self.indices);
-            for (x, &index) in self.indices.iter().enumerate() {
-                frame.set(
-                    region.x + x as u32,
-                    region.y + y,
-                    profile.code(index as usize),
-                );
-            }
-        }
-        Ok(())
     }
 }
 
@@ -329,30 +191,6 @@ mod tests {
                 "{ink:?}"
             );
         }
-    }
-
-    #[test]
-    fn renders_into_a_region_only() {
-        let profile = Panel::Bwry2In9.profile();
-        let mut frame = Frame::new(&profile, 0b01);
-        let region = Rect {
-            x: 8,
-            y: 10,
-            width: 16,
-            height: 20,
-        };
-        render_into(
-            &mut Generated::new(4, 4, |_, _| [0; 3]),
-            &profile,
-            &mut frame,
-            region,
-        )
-        .unwrap();
-        assert_eq!(frame.code(8, 10), 0b00);
-        assert_eq!(frame.code(23, 29), 0b00);
-        assert_eq!(frame.code(7, 10), 0b01);
-        assert_eq!(frame.code(24, 29), 0b01);
-        assert_eq!(frame.code(8, 30), 0b01);
     }
 
     #[test]

@@ -235,10 +235,6 @@ fn word_wrap(font: &FontRef<'_>, size: f32, text: &str, available: f32) -> Vec<S
     lines
 }
 
-fn ink_code(profile: &PanelProfile, ink: Ink) -> u8 {
-    profile.index_of(ink).map_or(0, |index| profile.code(index))
-}
-
 fn cap_height(font: &FontRef<'_>) -> f32 {
     let id = font.glyph_id('H');
     let height = font
@@ -340,8 +336,8 @@ struct Canvas {
 impl Canvas {
     fn blank(profile: &PanelProfile) -> Self {
         Self {
-            frame: Frame::new(profile, ink_code(profile, Ink::White)),
-            ink: ink_code(profile, Ink::Black),
+            frame: Frame::new(profile, profile.ink_code(Ink::White)),
+            ink: profile.ink_code(Ink::Black),
         }
     }
 
@@ -426,8 +422,8 @@ mod tests {
     #[test]
     fn draws_only_black_on_white_inside_the_margins() {
         for profile in profiles() {
-            let white = ink_code(&profile, Ink::White);
-            let black = ink_code(&profile, Ink::Black);
+            let white = profile.ink_code(Ink::White);
+            let black = profile.ink_code(Ink::Black);
             let frame = pairing_screen(&profile, "AB12CD").unwrap();
             assert_eq!(frame.bytes.len(), profile.frame_bytes());
             assert_eq!((frame.width, frame.height), (profile.width, profile.height));
@@ -470,7 +466,7 @@ mod tests {
             Panel::Spectra6In13_3.profile().rotated(Rotation::Clockwise),
             Panel::Spectra6In7_3.profile(),
         ] {
-            let black = ink_code(&profile, Ink::Black);
+            let black = profile.ink_code(Ink::Black);
             let frame = pairing_screen(&profile, "XQ7K2M").unwrap();
             let pixels = inked(&frame, black);
             let mut rows: Vec<u32> = pixels.iter().map(|&(_, y)| y).collect();
@@ -515,8 +511,8 @@ mod tests {
     #[test]
     fn status_screens_are_black_on_white_inside_the_margins() {
         for profile in profiles() {
-            let white = ink_code(&profile, Ink::White);
-            let black = ink_code(&profile, Ink::Black);
+            let white = profile.ink_code(Ink::White);
+            let black = profile.ink_code(Ink::Black);
             let margin = (profile.width.min(profile.height) as f32 * MARGIN / 2.0) as u32;
             let mut frames = Vec::new();
             for status in statuses() {
