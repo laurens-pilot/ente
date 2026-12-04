@@ -40,16 +40,10 @@ impl RowSource for HeicImage {
     }
 }
 
-pub fn decode_heic(
-    reader: &mut dyn Read,
-    size: u64,
-    width: u32,
-    height: u32,
-) -> Result<HeicImage, ImageError> {
+pub fn decode_heic(bytes: &[u8], width: u32, height: u32) -> Result<HeicImage, ImageError> {
     if width == 0 || height == 0 {
         return Err(ImageError::Empty);
     }
-    let bytes = read_exactly(reader, size)?;
     let budget = DECODE_MEMORY_BYTES.saturating_sub(bytes.len());
     let mut max_side = width.max(height);
     loop {
@@ -57,7 +51,7 @@ pub fn decode_heic(
             max_side,
             max_memory_bytes: budget,
         };
-        match decode_bounded_tiny(BoundedInput::Bytes(&bytes), options) {
+        match decode_bounded_tiny(BoundedInput::Bytes(bytes), options) {
             Ok(image) => return Ok(HeicImage { image }),
             Err(BoundedDecodeError::MemoryBudgetExceeded { .. }) if max_side > SMALLEST_SIDE => {
                 max_side = (max_side * 4 / 5).max(SMALLEST_SIDE);
@@ -67,7 +61,7 @@ pub fn decode_heic(
     }
 }
 
-fn read_exactly(reader: &mut dyn Read, size: u64) -> Result<Vec<u8>, ImageError> {
+pub fn read_heic(reader: &mut dyn Read, size: u64) -> Result<Vec<u8>, ImageError> {
     let length = usize::try_from(size)
         .ok()
         .filter(|&length| length <= MAX_HEIC_BYTES)

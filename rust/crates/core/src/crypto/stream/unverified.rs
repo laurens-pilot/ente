@@ -22,7 +22,7 @@ const TAG_REKEY: u8 = 0x02;
 const TAG_FINAL: u8 = 0x03;
 const INPUT_BYTES: usize = 16 * 1024;
 
-pub struct UnverifiedReader<R> {
+struct UnverifiedReader<R> {
     reader: R,
     key: Zeroizing<[u8; 32]>,
     nonce: [u8; 12],
@@ -84,8 +84,20 @@ impl Mac {
     }
 }
 
+pub fn with_unverified_plaintext<R: Read, V, E: From<Error>>(
+    header: &Header,
+    key: &Key,
+    ciphertext: R,
+    consume: impl FnOnce(&mut dyn Read) -> std::result::Result<V, E>,
+) -> std::result::Result<V, E> {
+    let mut plaintext = UnverifiedReader::new(header, key, ciphertext);
+    let value = consume(&mut plaintext)?;
+    plaintext.finish()?;
+    Ok(value)
+}
+
 impl<R: Read> UnverifiedReader<R> {
-    pub fn new(header: &Header, key: &Key, reader: R) -> Self {
+    fn new(header: &Header, key: &Key, reader: R) -> Self {
         let header = header.as_bytes();
         let subkey = hchacha::<U10>(
             GenericArray::from_slice(key.as_bytes()),
@@ -107,7 +119,7 @@ impl<R: Read> UnverifiedReader<R> {
         }
     }
 
-    pub fn finish(mut self) -> Result<()> {
+    fn finish(mut self) -> Result<()> {
         self.advance(None).map(drop)
     }
 
@@ -443,6 +455,35 @@ mod tests {
         UnverifiedReader::new(&header, &key, &ciphertext[..])
             .finish()
             .unwrap();
+    }
+
+    #[test]
+    fn hands_back_the_value_only_once_every_chunk_verifies() {
+        let (plaintext, ciphertext, header, key) = encrypted(2 * ENCRYPTION_CHUNK_SIZE + 100);
+        let head = |reader: &mut dyn Read| -> Result<Vec<u8>> {
+            let mut head = vec![0; 16];
+            reader.read_exact(&mut head)?;
+            Ok(head)
+        };
+        assert_eq!(
+            with_unverified_plaintext(&header, &key, &ciphertext[..], head).unwrap(),
+            plaintext[..16]
+        );
+        for position in [DECRYPTION_CHUNK_SIZE + 5, ciphertext.len() - 1] {
+            let mut tampered = ciphertext.clone();
+            tampered[position] ^= 0x01;
+            assert!(
+                with_unverified_plaintext(&header, &key, &tampered[..], head).is_err(),
+                "tampering at {position} went unnoticed"
+            );
+        }
+        let mut trailing = ciphertext.clone();
+        trailing.push(0);
+        assert!(with_unverified_plaintext(&header, &key, &trailing[..], head).is_err());
+        assert!(
+            with_unverified_plaintext(&header, &key, &ciphertext[..ciphertext.len() - 1], head)
+                .is_err()
+        );
     }
 
     #[test]

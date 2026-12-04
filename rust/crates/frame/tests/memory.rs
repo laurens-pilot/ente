@@ -2,7 +2,6 @@
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    io::Read,
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
@@ -161,18 +160,24 @@ fn streaming_decryption_of_a_multi_chunk_original_stays_small() {
     assert!(ciphertext.len() > stream::DECRYPTION_CHUNK_SIZE);
 
     let before = reset_peak();
-    let mut reader = stream::UnverifiedReader::new(&header, &key, &ciphertext[..]);
-    let mut buffer = [0u8; 4096];
-    let mut matched = 0;
-    loop {
-        let count = reader.read(&mut buffer).unwrap();
-        if count == 0 {
-            break;
-        }
-        assert_eq!(&buffer[..count], &plaintext[matched..matched + count]);
-        matched += count;
-    }
-    reader.finish().unwrap();
+    let matched = stream::with_unverified_plaintext(
+        &header,
+        &key,
+        &ciphertext[..],
+        |reader| -> Result<usize, ente_core::crypto::Error> {
+            let mut buffer = [0u8; 4096];
+            let mut matched = 0;
+            loop {
+                let count = reader.read(&mut buffer)?;
+                if count == 0 {
+                    return Ok(matched);
+                }
+                assert_eq!(&buffer[..count], &plaintext[matched..matched + count]);
+                matched += count;
+            }
+        },
+    )
+    .unwrap();
     let peak = PEAK.load(Ordering::SeqCst) - before;
 
     println!("streamed {matched} B through a {peak} B peak");
@@ -188,13 +193,7 @@ fn decoding_a_heic_original_stays_within_the_device_budget() {
     let heic = include_bytes!("fixtures/apple-grid-1024.heic");
 
     let before_decode = reset_peak();
-    let mut image = ente_frame::image::decode_heic(
-        &mut &heic[..],
-        heic.len() as u64,
-        profile.width,
-        profile.height,
-    )
-    .unwrap();
+    let mut image = ente_frame::image::decode_heic(heic, profile.width, profile.height).unwrap();
     let decode_peak = PEAK.load(Ordering::SeqCst) - before_decode;
     let image_bytes = CURRENT.load(Ordering::SeqCst) - before_decode;
 

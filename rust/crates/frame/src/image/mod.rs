@@ -10,7 +10,7 @@ mod source;
 mod tone;
 
 #[cfg(feature = "heic")]
-pub use heic::{HeicImage, decode_heic};
+pub use heic::{HeicImage, decode_heic, read_heic};
 pub use original::{
     Canvas, JpegError, MAX_ORIGINAL_DIMENSION, MAX_ORIGINAL_PIXELS, decode_original,
 };

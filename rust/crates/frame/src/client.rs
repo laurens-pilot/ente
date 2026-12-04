@@ -15,7 +15,7 @@ use serde::{
 
 use crate::{
     Error, Library, Pairing, PairingStatus, PanelProfile, Photo, Result,
-    image::{ImageError, Rendered, RowSource, decode_original, render, render_jpeg},
+    image::{Rendered, RowSource, decode_original, render, render_jpeg},
     library::MAX_ORIGINAL_BYTES,
     remote::{apply_page, decrypt_stream},
     transport::{Method, Request, Response, Transport},
@@ -239,14 +239,15 @@ impl<T: Transport> Client<T> {
             let size = original
                 .size
                 .ok_or(Error::InvalidResponse("HEIC original without a size"))?;
-            let mut image = self.original(pairing, photo, |body| {
-                crate::image::decode_heic(body, size, profile.width, profile.height)
+            let heic = self.original(pairing, photo, |plaintext| {
+                Ok(crate::image::read_heic(plaintext, size)?)
             })?;
+            let mut image = crate::image::decode_heic(&heic, profile.width, profile.height)?;
             let source_size = image.source_size();
             return show_original(&mut image, source_size, profile, started);
         }
-        let mut canvas = self.original(pairing, photo, |body| {
-            decode_original(body, profile.width, profile.height)
+        let mut canvas = self.original(pairing, photo, |plaintext| {
+            Ok(decode_original(plaintext, profile.width, profile.height)?)
         })?;
         let source_size = canvas.source_size();
         show_original(&mut canvas, source_size, profile, started)
@@ -256,7 +257,7 @@ impl<T: Transport> Client<T> {
         &mut self,
         pairing: &Pairing,
         photo: &Photo,
-        decode: impl FnOnce(&mut dyn Read) -> std::result::Result<V, ImageError>,
+        consume: impl FnOnce(&mut dyn Read) -> Result<V>,
     ) -> Result<V> {
         let original = photo
             .original
@@ -280,10 +281,7 @@ impl<T: Transport> Client<T> {
         }
         let encrypted_limit = stream::estimate_encrypted_size(MAX_ORIGINAL_BYTES as usize) as u64;
         let body = limited(response, encrypted_limit)?;
-        let mut plaintext = stream::UnverifiedReader::new(&header, &key, body);
-        let decoded = decode(&mut plaintext)?;
-        plaintext.finish()?;
-        Ok(decoded)
+        stream::with_unverified_plaintext(&header, &key, body, consume)
     }
 
     fn encrypted_thumbnail(&mut self, pairing: &Pairing, id: i64) -> Result<Vec<u8>> {

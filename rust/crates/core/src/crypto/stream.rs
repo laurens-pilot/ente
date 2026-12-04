@@ -12,7 +12,7 @@ use crate::crypto::{Error, Header, Key, Result};
 
 mod unverified;
 
-pub use unverified::UnverifiedReader;
+pub use unverified::with_unverified_plaintext;
 
 // The typed Key/Header sizes must match the upstream secretstream sizes; the
 // conversions below rely on it.
