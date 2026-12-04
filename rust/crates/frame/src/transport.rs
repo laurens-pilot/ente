@@ -16,7 +16,6 @@ pub struct Request<'a> {
 
 pub struct Response<'a> {
     pub status: u16,
-    pub location: Option<String>,
     pub content_length: Option<u64>,
     pub body: Box<dyn Read + 'a>,
 }

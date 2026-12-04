@@ -1,5 +1,4 @@
 mod cube;
-mod decode;
 mod dither;
 mod exif;
 mod gamut;
@@ -10,13 +9,12 @@ mod resample;
 mod source;
 mod tone;
 
-pub use decode::{DecodedImage, MAX_DECODED_PIXELS, decode_jpeg};
 #[cfg(feature = "heic")]
 pub use heic::{HeicImage, decode_heic};
 pub use original::{
     Canvas, JpegError, MAX_ORIGINAL_DIMENSION, MAX_ORIGINAL_PIXELS, decode_original,
 };
-pub use source::{ExifOrientation, Generated, Oriented, RowSource};
+pub use source::{ExifOrientation, Generated, RowSource};
 
 use crate::panel::{Frame, Ink, PanelProfile};
 use cube::ColourCube;
@@ -31,8 +29,6 @@ const COLOUR_TABLE_SIZE: usize = 17;
 pub enum ImageError {
     #[error("failed to decode the image: {0}")]
     Decode(String),
-    #[error("a {width}x{height} image exceeds the decode limit")]
-    TooLarge { width: u32, height: u32 },
     #[error("the source has no pixels")]
     Empty,
     #[error("a row outside the source was requested")]
@@ -48,11 +44,10 @@ pub struct Rendered {
     pub source_height: u32,
 }
 
-pub fn render_jpeg(bytes: &[u8], profile: &PanelProfile) -> Result<Rendered, ImageError> {
-    let image = decode_jpeg(bytes)?;
-    let mut source = Oriented::new(&image);
-    let (source_width, source_height) = (source.width(), source.height());
-    let frame = render(&mut source, profile)?;
+pub fn render_jpeg(jpeg: &[u8], profile: &PanelProfile) -> Result<Rendered, ImageError> {
+    let mut canvas = decode_original(&mut &jpeg[..], profile.width, profile.height)?;
+    let frame = render(&mut canvas, profile)?;
+    let (source_width, source_height) = canvas.source_size();
     Ok(Rendered {
         frame,
         source_width,
@@ -191,13 +186,5 @@ mod tests {
                 "{ink:?}"
             );
         }
-    }
-
-    #[test]
-    fn decoded_jpeg_renders_with_orientation_dimensions() {
-        let bytes = decode::tests::jpeg(32, 16, |_, _| [200, 200, 200]);
-        let rotated = decode::tests::with_orientation(&bytes, 8);
-        let rendered = render_jpeg(&rotated, &Panel::Spectra6In7_3.profile()).unwrap();
-        assert_eq!((rendered.source_width, rendered.source_height), (16, 32));
     }
 }

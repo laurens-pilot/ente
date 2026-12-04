@@ -15,7 +15,7 @@ use serde::{
 
 use crate::{
     Error, Library, Pairing, PairingStatus, PanelProfile, Photo, Result,
-    image::{ImageError, Rendered, RowSource, decode_original, render},
+    image::{ImageError, Rendered, RowSource, decode_original, render, render_jpeg},
     library::MAX_ORIGINAL_BYTES,
     remote::{apply_page, decrypt_stream},
     transport::{Method, Request, Response, Transport},
@@ -213,7 +213,7 @@ impl<T: Transport> Client<T> {
         let jpeg = self.thumbnail(pairing, photo)?;
         let fetched_in = started.elapsed();
         let started = Instant::now();
-        let rendered = render_thumbnail(&jpeg, profile)?;
+        let rendered = render_jpeg(&jpeg, profile)?;
         Ok(Shown {
             rendered,
             source: Source::Thumbnail,
@@ -291,30 +291,9 @@ impl<T: Transport> Client<T> {
         let response = self.send_authenticated(pairing, &url)?;
         let object_url = match response.status {
             200 => read_json::<SignedUrl>(response)?.url,
-            404 => {
-                drop(response);
-                return self.legacy_thumbnail(pairing, id);
-            }
             _ => return Err(authenticated_error(response)),
         };
         self.object(&object_url)
-    }
-
-    fn legacy_thumbnail(&mut self, pairing: &Pairing, id: i64) -> Result<Vec<u8>> {
-        let url = self.url(&format!("/cast/files/preview/{id}"));
-        let response = self.send_authenticated(pairing, &url)?;
-        match response.status {
-            200 => read_limited(response, THUMBNAIL_BYTES),
-            301 | 302 | 303 | 307 | 308 => {
-                let location = response
-                    .location
-                    .clone()
-                    .ok_or(Error::InvalidResponse("redirect without location"))?;
-                drop(response);
-                self.object(&location)
-            }
-            _ => Err(authenticated_error(response)),
-        }
     }
 
     fn object(&mut self, url: &str) -> Result<Vec<u8>> {
@@ -377,20 +356,6 @@ fn show_original(
         fallback: None,
         fetched_in,
         rendered_in: started.elapsed(),
-    })
-}
-
-fn render_thumbnail(
-    jpeg: &[u8],
-    profile: &PanelProfile,
-) -> std::result::Result<Rendered, ImageError> {
-    let mut canvas = decode_original(&mut &jpeg[..], profile.width, profile.height)?;
-    let frame = render(&mut canvas, profile)?;
-    let (source_width, source_height) = canvas.source_size();
-    Ok(Rendered {
-        frame,
-        source_width,
-        source_height,
     })
 }
 

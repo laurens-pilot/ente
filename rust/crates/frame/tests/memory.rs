@@ -12,7 +12,7 @@ use std::{
 use ente_core::crypto::{Key, stream};
 use ente_frame::{
     Panel,
-    image::{Oriented, RowSource, decode_jpeg, decode_original, render},
+    image::{RowSource, decode_original, render},
 };
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
@@ -69,27 +69,28 @@ fn thumbnail(width: u16, height: u16) -> Vec<u8> {
 }
 
 #[test]
-fn rendering_a_13in3_frame_stays_within_the_device_budget() {
+fn rendering_a_thumbnail_on_the_13in3_panel_stays_within_the_device_budget() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let profile = Panel::Spectra6In13_3.profile();
     let jpeg = thumbnail(720, 960);
 
     let before_decode = reset_peak();
-    let image = decode_jpeg(&jpeg).unwrap();
+    let mut canvas = decode_original(&mut &jpeg[..], profile.width, profile.height).unwrap();
     let decode_peak = PEAK.load(Ordering::SeqCst) - before_decode;
-    let decoded = image.pixels.capacity();
+    let canvas_bytes = CURRENT.load(Ordering::SeqCst) - before_decode;
 
     let before_render = reset_peak();
-    let frame = render(&mut Oriented::new(&image), &profile).unwrap();
+    let frame = render(&mut canvas, &profile).unwrap();
     let render_peak = PEAK.load(Ordering::SeqCst) - before_render;
     let working = render_peak - frame.bytes.capacity();
 
     println!(
-        "decoded source {decoded} B, decode peak {decode_peak} B, frame {} B, render working set {working} B",
+        "canvas {canvas_bytes} B, decode peak {decode_peak} B, frame {} B, render working set {working} B",
         frame.bytes.capacity()
     );
-    assert_eq!(decoded, 720 * 960 * 3);
-    assert!(decode_peak < decoded + 1024 * 1024, "{decode_peak}");
+    assert_eq!((canvas.width(), canvas.height()), (720, 960));
+    assert_eq!(canvas_bytes, 720 * 960 * 3 / 2);
+    assert!(decode_peak < canvas_bytes + 256 * 1024, "{decode_peak}");
     assert!(working < 512 * 1024, "{working}");
 }
 

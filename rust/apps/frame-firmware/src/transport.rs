@@ -57,7 +57,6 @@ impl Transport for EspTransport {
             .initiate_response()
             .map_err(TransportError::new)?;
         let status = connection.status();
-        let location = connection.header("Location").map(str::to_owned);
         let content_length = connection
             .header("Content-Length")
             .and_then(|length| length.parse().ok());
@@ -69,7 +68,6 @@ impl Transport for EspTransport {
         );
         Ok(Response {
             status,
-            location,
             content_length,
             body: Box::new(Body(connection)),
         })

@@ -376,7 +376,6 @@ impl Transport for MuseumTransport {
         };
         Ok(Response {
             status,
-            location: None,
             content_length,
             body,
         })

@@ -7,9 +7,7 @@ use zune_jpeg::{
 };
 
 use super::*;
-use crate::image::{
-    DecodedImage, ExifOrientation, Oriented, RowSource, decode::tests::with_orientation,
-};
+use crate::image::{ExifOrientation, RowSource};
 
 #[derive(Clone, Copy, Debug)]
 enum Layout {
@@ -110,6 +108,49 @@ fn reference(bytes: &[u8], reduction: u32) -> (u32, u32, Vec<u8>) {
     (out_width, out_height, out)
 }
 
+fn with_orientation(jpeg: &[u8], orientation: u16) -> Vec<u8> {
+    let mut tiff = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+    tiff.extend_from_slice(&0x0112u16.to_be_bytes());
+    tiff.extend_from_slice(&3u16.to_be_bytes());
+    tiff.extend_from_slice(&1u32.to_be_bytes());
+    tiff.extend_from_slice(&orientation.to_be_bytes());
+    tiff.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    let mut segment = b"Exif\0\0".to_vec();
+    segment.extend_from_slice(&tiff);
+    let mut out = jpeg[..2].to_vec();
+    out.extend_from_slice(&[0xff, 0xe1]);
+    out.extend_from_slice(&((segment.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(&segment);
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+
+fn oriented(pixels: &[u8], width: u32, height: u32, orientation: ExifOrientation) -> Vec<u8> {
+    let (out_width, out_height) = if orientation.swaps_axes() {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let mut out = Vec::with_capacity(pixels.len());
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let (stored_x, stored_y) = match orientation {
+                ExifOrientation::Normal => (x, y),
+                ExifOrientation::FlipHorizontal => (width - 1 - x, y),
+                ExifOrientation::Rotate180 => (width - 1 - x, height - 1 - y),
+                ExifOrientation::FlipVertical => (x, height - 1 - y),
+                ExifOrientation::Transpose => (y, x),
+                ExifOrientation::Rotate90 => (y, height - 1 - x),
+                ExifOrientation::Transverse => (width - 1 - y, height - 1 - x),
+                ExifOrientation::Rotate270 => (width - 1 - y, x),
+            };
+            let index = ((stored_y * width + stored_x) * 3) as usize;
+            out.extend_from_slice(&pixels[index..index + 3]);
+        }
+    }
+    out
+}
+
 fn psnr(a: &[u8], b: &[u8]) -> f64 {
     assert_eq!(a.len(), b.len());
     let error: f64 = a
@@ -196,12 +237,7 @@ fn applies_every_exif_orientation_while_writing() {
         let mut canvas = decode(&with_orientation(&bytes, tag), width, height).unwrap();
         assert_eq!((canvas.width(), canvas.height()), (width, height), "{tag}");
         assert_eq!(canvas.source_size(), (width, height), "{tag}");
-        let expected = pixels(&mut Oriented::new(&DecodedImage {
-            width: 64,
-            height: 32,
-            pixels: upright.clone(),
-            orientation,
-        }));
+        let expected = oriented(&upright, 64, 32, orientation);
         assert_eq!(pixels(&mut canvas), expected, "orientation {tag}");
     }
 }

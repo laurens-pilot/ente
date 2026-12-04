@@ -409,39 +409,6 @@ fn downloads_and_decrypts_thumbnails_without_leaking_the_token() {
 }
 
 #[test]
-fn falls_back_to_the_legacy_redirect() {
-    let mut server = Server::new();
-    let album = Album::new();
-    let (entry, encrypted) = album.file(8, 0, 5, b"legacy");
-    server
-        .mock("GET", "/cast/diff")
-        .match_query(Matcher::Any)
-        .with_body(json!({ "diff": [entry], "hasMore": false }).to_string())
-        .create();
-    server
-        .mock("GET", "/cast/files/thumbnail/v3/8")
-        .with_status(404)
-        .create();
-    server
-        .mock("GET", "/cast/files/preview/8")
-        .match_header(TOKEN_HEADER, album.token.as_str())
-        .with_status(307)
-        .with_header("location", &format!("{}/bucket/8", server.url()))
-        .create();
-    let object = server
-        .mock("GET", "/bucket/8")
-        .match_header(TOKEN_HEADER, Matcher::Missing)
-        .with_body(encrypted)
-        .create();
-    let mut client = client(&server);
-    let mut library = Library::default();
-    client.sync(&album.pairing, &mut library).unwrap();
-    let photo = library.photo(8).unwrap().clone();
-    assert_eq!(client.thumbnail(&album.pairing, &photo).unwrap(), b"legacy");
-    object.assert();
-}
-
-#[test]
 fn storage_failures_are_transient() {
     let mut server = Server::new();
     let album = Album::new();
