@@ -311,7 +311,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn noon(year: i32, month: u32, day: u32) -> LocalTime {
-        LocalTime::ist(micros(year, month, day) / 1_000_000)
+        LocalTime::new(
+            micros(year, month, day) / 1_000_000,
+            crate::IST_UTC_OFFSET_MINUTES,
+        )
     }
 
     #[test]

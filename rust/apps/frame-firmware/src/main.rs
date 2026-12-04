@@ -11,7 +11,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
-use ente_frame::{Client, Controller, DEFAULT_ENDPOINT, Rotation, Settings, slot_delay_minutes};
+use ente_frame::{
+    Client, Controller, DEFAULT_ENDPOINT, IST_UTC_OFFSET_MINUTES, Rotation, Settings,
+    slot_delay_minutes,
+};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
@@ -70,6 +73,7 @@ fn main() -> Result<()> {
     let settings = Settings {
         profile,
         seed: random_seed(),
+        utc_offset_minutes: IST_UTC_OFFSET_MINUTES,
         slot_delay_minutes,
     };
     let client = Client::new(EspTransport::new(DEFAULT_ENDPOINT), DEFAULT_ENDPOINT);

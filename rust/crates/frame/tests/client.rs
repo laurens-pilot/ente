@@ -8,8 +8,8 @@ use ente_core::{
     crypto::{Key, blob, secretbox, stream},
 };
 use ente_frame::{
-    Client, Error, Kind, Library, LocalTime, Pairing, PairingStatus, Panel, Picker,
-    ReceiverCredentials, Source, render_photo,
+    Client, Error, IST_UTC_OFFSET_MINUTES, Kind, Library, LocalTime, Pairing, PairingStatus, Panel,
+    Picker, ReceiverCredentials, Source, render_photo,
 };
 use http::BlockingTransport;
 use jpeg_encoder::{ColorType, Encoder};
@@ -483,7 +483,7 @@ fn end_to_end_slice_renders_a_picked_photo() {
     let mut library = Library::default();
     client.sync(&album.pairing, &mut library).unwrap();
     let profile = Panel::Spectra6In7_3.profile();
-    let now = LocalTime::ist(1_795_000_000);
+    let now = LocalTime::new(1_795_000_000, IST_UTC_OFFSET_MINUTES);
     let mut picker = Picker::new(5);
     let mut shown = Vec::new();
     for _ in 0..3 {

@@ -107,6 +107,7 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
     let settings = Settings {
         profile,
         seed,
+        utc_offset_minutes: IST_UTC_OFFSET_MINUTES,
         slot_delay_minutes: 0,
     };
     let client = Client::new(BlockingTransport::new()?, &endpoint());

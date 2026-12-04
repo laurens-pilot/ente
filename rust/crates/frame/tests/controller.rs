@@ -37,6 +37,7 @@ struct Device {
     events: Vec<String>,
     store: BTreeMap<String, Vec<u8>>,
     wifi_down: bool,
+    clock_unset: bool,
 }
 
 impl Device {
@@ -61,6 +62,7 @@ impl Network for Device {
         if self.wifi_down {
             return Err(PlatformError::new("no access point in range"));
         }
+        self.clock_unset = false;
         Ok(())
     }
 
@@ -87,7 +89,7 @@ impl Storage for Device {
 
 impl Clock for Device {
     fn now(&self) -> i64 {
-        self.now
+        if self.clock_unset { 0 } else { self.now }
     }
 
     fn wait_until(&mut self, deadline: i64) -> Wake {
@@ -126,6 +128,7 @@ impl Harness {
         let settings = Settings {
             profile,
             seed: 7,
+            utc_offset_minutes: IST_UTC_OFFSET_MINUTES,
             slot_delay_minutes: 0,
         };
         Self::boot_with_settings(museum, device, settings)
@@ -298,6 +301,7 @@ fn each_frame_shifts_its_slots_by_its_own_delay() {
     let settings = Settings {
         profile: small_panel(),
         seed: 7,
+        utc_offset_minutes: IST_UTC_OFFSET_MINUTES,
         slot_delay_minutes: 25,
     };
     let mut frame = Harness::boot_with_settings(&museum, Device::at(at(27, 10, 0)), settings);
@@ -568,6 +572,20 @@ fn a_reboot_keeps_the_photo_the_cursor_and_the_cycle() {
     ids.sort_unstable();
     assert_eq!(ids, [1, 2, 3, 4, 5]);
     assert!(!museum.diff_requests()[3..].contains(&0));
+}
+
+#[test]
+fn a_reboot_keeps_the_photo_once_the_clock_is_set() {
+    let museum = album(5);
+    let mut frame = Harness::paired(&museum);
+    frame.run_until(at(27, 14, 1));
+    let mut device = Device::at(at(27, 15, 0));
+    device.store = frame.device().store.clone();
+    device.clock_unset = true;
+    let mut frame = Harness::boot(&museum, device);
+    frame.run_until(at(27, 15, 1));
+    assert!(frame.screens().is_empty(), "{:?}", frame.screens());
+    assert_eq!(frame.events_containing("PhotoKept"), 1);
 }
 
 #[test]

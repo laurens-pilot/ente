@@ -12,8 +12,8 @@ use std::{
 };
 
 use ente_frame::{
-    Client, DEFAULT_ENDPOINT, Frame, Library, LocalTime, Pairing, PairingStatus, Panel,
-    PanelProfile, Picker, ReceiverCredentials, Rotation, Status,
+    Client, DEFAULT_ENDPOINT, Frame, IST_UTC_OFFSET_MINUTES, Library, LocalTime, Pairing,
+    PairingStatus, Panel, PanelProfile, Picker, ReceiverCredentials, Rotation, Status,
     image::{RowSource, decode_jpeg},
     pairing_screen, render_photo, status_screen,
 };
@@ -131,7 +131,7 @@ fn noon_ist(date: &str) -> Result<i64, Box<dyn Error>> {
     let noon = chrono::NaiveDate::from_ymd_opt(year.parse()?, month.parse()?, day.parse()?)
         .and_then(|date| date.and_hms_opt(12, 0, 0))
         .ok_or("invalid date")?;
-    Ok(noon.and_utc().timestamp() - i64::from(ente_frame::IST_UTC_OFFSET_MINUTES) * 60)
+    Ok(noon.and_utc().timestamp() - i64::from(IST_UTC_OFFSET_MINUTES) * 60)
 }
 
 fn endpoint() -> String {
@@ -294,7 +294,7 @@ fn now(options: &Options) -> Result<LocalTime, Box<dyn Error>> {
         Some(seconds) => seconds,
         None => i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?,
     };
-    Ok(LocalTime::ist(seconds))
+    Ok(LocalTime::new(seconds, IST_UTC_OFFSET_MINUTES))
 }
 
 fn synced(

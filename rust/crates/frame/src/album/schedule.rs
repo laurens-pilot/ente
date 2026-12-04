@@ -16,10 +16,10 @@ pub struct LocalTime {
 }
 
 impl LocalTime {
-    pub fn ist(unix_seconds: i64) -> Self {
+    pub fn new(unix_seconds: i64, utc_offset_minutes: i32) -> Self {
         Self {
             unix_seconds,
-            utc_offset_minutes: IST_UTC_OFFSET_MINUTES,
+            utc_offset_minutes,
             slot_delay_minutes: 0,
         }
     }
@@ -96,11 +96,12 @@ mod tests {
 
     fn ist(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> LocalTime {
         let offset = FixedOffset::east_opt(IST_UTC_OFFSET_MINUTES * 60).unwrap();
-        LocalTime::ist(
+        LocalTime::new(
             offset
                 .with_ymd_and_hms(year, month, day, hour, minute, 0)
                 .unwrap()
                 .timestamp(),
+            IST_UTC_OFFSET_MINUTES,
         )
     }
 

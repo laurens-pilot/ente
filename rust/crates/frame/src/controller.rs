@@ -178,6 +178,7 @@ pub enum Event<'a> {
 pub struct Settings {
     pub profile: PanelProfile,
     pub seed: u64,
+    pub utc_offset_minutes: i32,
     pub slot_delay_minutes: i64,
 }
 
@@ -398,14 +399,15 @@ impl<T: Transport, P: Platform> Controller<T, P> {
 
     fn cycle(&mut self, wake: Wake) -> i64 {
         let now = self.platform.now();
-        if wake == Wake::Started
+        if !self.online(now) {
+            return self.retry_deadline(now);
+        }
+        let now = self.platform.now();
+        if !matches!(wake, Wake::Press(_))
             && let Some(id) = self.photo_for_slot(now)
         {
             self.platform.report(&Event::PhotoKept { id });
             return self.next_deadline(now);
-        }
-        if !self.online(now) {
-            return self.retry_deadline(now);
         }
         let Mode::Paired { pairing, .. } = &self.mode else {
             return now;
@@ -544,7 +546,8 @@ impl<T: Transport, P: Platform> Controller<T, P> {
     }
 
     fn local_time(&self, unix_seconds: i64) -> LocalTime {
-        LocalTime::ist(unix_seconds).with_slot_delay(self.settings.slot_delay_minutes)
+        LocalTime::new(unix_seconds, self.settings.utc_offset_minutes)
+            .with_slot_delay(self.settings.slot_delay_minutes)
     }
 
     fn next_deadline(&self, now: i64) -> i64 {
