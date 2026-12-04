@@ -199,9 +199,8 @@ impl<T: Transport> Client<T> {
         pairing: &Pairing,
         photo: &Photo,
         profile: &PanelProfile,
-        originals: bool,
     ) -> Result<Shown> {
-        let fallback = if originals && photo.wants_original(profile) {
+        let fallback = if photo.wants_original(profile) {
             match self.render_original(pairing, photo, profile) {
                 Ok(shown) => return Ok(shown),
                 Err(error) if error.is_unpaired() => return Err(error),

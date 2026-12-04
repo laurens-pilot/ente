@@ -13,8 +13,8 @@ use std::{
 
 use ente_frame::{
     Client, DEFAULT_ENDPOINT, Library, LocalTime, Pairing, PairingStatus, Panel, PanelProfile,
-    Photo, Picker, ReceiverCredentials, Rotation, Source, Status,
-    image::{JpegError, Oriented, RowSource, decode_jpeg, decode_original, render_jpeg},
+    Picker, ReceiverCredentials, Rotation, Status,
+    image::{RowSource, decode_original},
     pairing_screen,
     panel::Frame,
     status_screen,
@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 type Outcome = Result<(), Box<dyn Error>>;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
-const PICKS_PER_ORIGINAL: usize = 20;
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,7 +43,6 @@ struct Options {
     panel: Panel,
     rotation: Rotation,
     count: usize,
-    original: bool,
     file: Option<PathBuf>,
     out: Option<PathBuf>,
     now: Option<i64>,
@@ -88,7 +86,7 @@ fn run() -> Outcome {
         "unpair" => unpair(),
         _ => {
             eprintln!(
-                "usage: frame_sim <pair|sync|render|decode|pairing-screen|status-screens|run|unpair> [--panel 13in3|7in3] [--landscape] [--rotation 0|90|270] [--count N] [--original] [--file JPEG] [--out DIR] [--date YYYY-MM-DD] [--code CODE] [--speed N]"
+                "usage: frame_sim <pair|sync|render|decode|pairing-screen|status-screens|run|unpair> [--panel 13in3|7in3] [--landscape] [--rotation 0|90|270] [--count N] [--file JPEG] [--out DIR] [--date YYYY-MM-DD] [--code CODE] [--speed N]"
             );
             std::process::exit(2);
         }
@@ -100,7 +98,6 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Box<
         panel: Panel::Spectra6In13_3,
         rotation: Rotation::None,
         count: 1,
-        original: false,
         file: None,
         out: None,
         now: None,
@@ -110,10 +107,6 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options, Box<
     while let Some(flag) = args.next() {
         if flag == "--landscape" {
             options.rotation = Rotation::Clockwise;
-            continue;
-        }
-        if flag == "--original" {
-            options.original = true;
             continue;
         }
         let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -360,20 +353,14 @@ fn render(options: &Options) -> Outcome {
     let pairing = synced(&mut client, &mut state)?;
     let profile = options.profile();
     let now = now(options)?;
-    let seed = state.picker.is_none().then(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_nanos() as u64)
+    let mut picker = state.picker.take().unwrap_or_else(|| {
+        Picker::new(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |time| time.as_nanos() as u64),
+        )
     });
-    let mut picker = state
-        .picker
-        .take()
-        .unwrap_or_else(|| Picker::new(seed.unwrap_or(0)));
-    let mut index = 0;
-    for _ in 0..options.count * PICKS_PER_ORIGINAL {
-        if index == options.count {
-            break;
-        }
+    for index in 0..options.count {
         let Some(id) = picker.next(&state.library, &now, profile.orientation()) else {
             println!("The album has no images to show.");
             break;
@@ -381,45 +368,27 @@ fn render(options: &Options) -> Outcome {
         let Some(photo) = state.library.photo(id).cloned() else {
             continue;
         };
-        if options.original && !photo.wants_original(&profile) {
-            continue;
-        }
-        let stem = format!("{index:02}-{id}");
-        index += 1;
-        if options.original {
-            if let Err(error) = compare(&mut client, &pairing, &photo, &profile, &out, &stem) {
-                eprintln!("Skipping file {id}: {error}");
-            }
-            continue;
-        }
-        let jpeg = match client.thumbnail(&pairing, &photo) {
-            Ok(jpeg) => jpeg,
+        let shown = match client.render_photo(&pairing, &photo, &profile) {
+            Ok(shown) => shown,
             Err(error) => {
                 eprintln!("Skipping file {id}: {error}");
                 continue;
             }
         };
-        let started = Instant::now();
-        let rendered = match render_jpeg(&jpeg, &profile) {
-            Ok(rendered) => rendered,
-            Err(error) => {
-                eprintln!("Skipping file {id}: {error}");
-                continue;
-            }
-        };
-        let elapsed = started.elapsed();
+        let rendered = &shown.rendered;
         state
             .library
             .record_dimensions(id, rendered.source_width, rendered.source_height);
+        let stem = format!("{index:02}-{id}");
         write_frame(
             &out.join(format!("{stem}-panel.png")),
             &profile,
             &rendered.frame,
         )?;
         fs::write(out.join(format!("{stem}.bin")), &rendered.frame.bytes)?;
-        write_source(&out.join(format!("{stem}-source.png")), &jpeg)?;
         println!(
-            "{stem}: {}x{} thumbnail{} -> {} in {} ms",
+            "{stem}: {:?} {}x{}{} -> {}, fetched in {} ms, rendered in {} ms{}",
+            shown.source,
             rendered.source_width,
             rendered.source_height,
             if photo.is_on_this_day(&now) {
@@ -428,7 +397,14 @@ fn render(options: &Options) -> Outcome {
                 ""
             },
             options.panel.id(),
-            elapsed.as_millis()
+            shown.fetched_in.as_millis(),
+            shown.rendered_in.as_millis(),
+            shown
+                .fallback
+                .as_ref()
+                .map_or(String::new(), |error| format!(
+                    " (original failed: {error})"
+                ))
         );
     }
     state.picker = Some(picker);
@@ -472,83 +448,6 @@ fn decode(options: &Options) -> Outcome {
     Ok(())
 }
 
-fn compare(
-    client: &mut Client<BlockingTransport>,
-    pairing: &Pairing,
-    photo: &Photo,
-    profile: &PanelProfile,
-    out: &Path,
-    stem: &str,
-) -> Outcome {
-    let thumbnail = client.render_photo(pairing, photo, profile, false)?;
-    let original = client.render_photo(pairing, photo, profile, true)?;
-    for (shown, name) in [(&thumbnail, "thumbnail"), (&original, "original")] {
-        write_frame(
-            &out.join(format!("{stem}-{name}-panel.png")),
-            profile,
-            &shown.rendered.frame,
-        )?;
-    }
-    write_side_by_side(
-        &out.join(format!("{stem}-compare.png")),
-        profile,
-        &thumbnail.rendered.frame,
-        &original.rendered.frame,
-    )?;
-    let decode_only = if original.source == Source::Original {
-        let jpeg = client.original(pairing, photo, |body| {
-            let mut jpeg = Vec::new();
-            body.read_to_end(&mut jpeg).map_err(JpegError::from)?;
-            Ok(jpeg)
-        })?;
-        let started = Instant::now();
-        decode_original(&mut &jpeg[..], profile.width, profile.height)?;
-        format!(", decode alone {} ms", started.elapsed().as_millis())
-    } else {
-        String::new()
-    };
-    let size = photo
-        .original
-        .as_ref()
-        .and_then(|original| original.size)
-        .map_or("unknown size".to_owned(), |size| {
-            format!("{} KiB", size / 1024)
-        });
-    println!(
-        "{stem}: thumbnail {}x{} fetched {} ms, rendered {} ms | {:?} {}x{} ({size}) fetched and decoded {} ms{decode_only}, rendered {} ms{}",
-        thumbnail.rendered.source_width,
-        thumbnail.rendered.source_height,
-        thumbnail.fetched_in.as_millis(),
-        thumbnail.rendered_in.as_millis(),
-        original.source,
-        original.rendered.source_width,
-        original.rendered.source_height,
-        original.fetched_in.as_millis(),
-        original.rendered_in.as_millis(),
-        original
-            .fallback
-            .as_ref()
-            .map_or(String::new(), |error| format!(" (fell back: {error})"))
-    );
-    Ok(())
-}
-
-fn write_side_by_side(path: &Path, profile: &PanelProfile, left: &Frame, right: &Frame) -> Outcome {
-    const GAP: u32 = 16;
-    let width = left.width + GAP + right.width;
-    let height = left.height.max(right.height);
-    let mut rgb = vec![255; width as usize * height as usize * 3];
-    for (frame, offset) in [(left, 0), (right, left.width + GAP)] {
-        for y in 0..frame.height {
-            for x in 0..frame.width {
-                let index = (y as usize * width as usize + (offset + x) as usize) * 3;
-                rgb[index..index + 3].copy_from_slice(&profile.preview_rgb(frame.code(x, y)));
-            }
-        }
-    }
-    write_png(path, width, height, &rgb)
-}
-
 fn write_pairing_screen(options: &Options) -> Outcome {
     let out = output_directory(options)?;
     let profile = options.profile();
@@ -583,17 +482,6 @@ fn write_frame(path: &Path, profile: &PanelProfile, frame: &Frame) -> Outcome {
         }
     }
     write_png(path, frame.width, frame.height, &rgb)
-}
-
-fn write_source(path: &Path, jpeg: &[u8]) -> Outcome {
-    let image = decode_jpeg(jpeg)?;
-    let mut source = Oriented::new(&image);
-    let (width, height) = (source.width(), source.height());
-    let mut rgb = vec![0; width as usize * height as usize * 3];
-    for (y, row) in rgb.chunks_exact_mut(width as usize * 3).enumerate() {
-        source.read_row(y as u32, 0, row)?;
-    }
-    write_png(path, width, height, &rgb)
 }
 
 fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Outcome {

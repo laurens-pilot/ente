@@ -107,7 +107,6 @@ pub fn run(options: &Options) -> Result<(), Box<dyn Error>> {
         .map_or(0, |time| time.as_nanos() as u64);
     let settings = Settings {
         profile,
-        originals: options.original,
         seed,
         slot_delay_minutes: 0,
     };

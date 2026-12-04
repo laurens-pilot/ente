@@ -177,7 +177,6 @@ pub enum Event<'a> {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub profile: PanelProfile,
-    pub originals: bool,
     pub seed: u64,
     pub slot_delay_minutes: i64,
 }
@@ -470,12 +469,9 @@ impl<T: Transport, P: Platform> Controller<T, P> {
                 continue;
             };
             self.platform.report(&Event::Fetching { id });
-            let rendered = self.client.render_photo(
-                pairing,
-                &photo,
-                &self.settings.profile,
-                self.settings.originals,
-            );
+            let rendered = self
+                .client
+                .render_photo(pairing, &photo, &self.settings.profile);
             match rendered {
                 Ok(shown) => {
                     let (width, height) =

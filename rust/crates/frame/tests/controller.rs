@@ -120,13 +120,12 @@ struct Harness {
 
 impl Harness {
     fn boot(museum: &Museum, device: Device) -> Self {
-        Self::boot_with(museum, device, small_panel(), false)
+        Self::boot_with(museum, device, small_panel())
     }
 
-    fn boot_with(museum: &Museum, device: Device, profile: PanelProfile, originals: bool) -> Self {
+    fn boot_with(museum: &Museum, device: Device, profile: PanelProfile) -> Self {
         let settings = Settings {
             profile,
-            originals,
             seed: 7,
             slot_delay_minutes: 0,
         };
@@ -299,7 +298,6 @@ fn each_frame_shifts_its_slots_by_its_own_delay() {
     let museum = album(3);
     let settings = Settings {
         profile: small_panel(),
-        originals: false,
         seed: 7,
         slot_delay_minutes: 25,
     };
@@ -529,7 +527,6 @@ fn originals_fall_back_to_thumbnails() {
         &museum,
         Device::at(at(27, 10, 0)),
         Panel::Spectra6In7_3.profile(),
-        true,
     );
     frame.press(at(27, 10, 30), Press::Short);
     frame.run_until(at(27, 10, 31));

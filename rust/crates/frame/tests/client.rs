@@ -179,13 +179,12 @@ impl OriginalCase {
         }
     }
 
-    fn render(&self, originals: bool) -> ente_frame::Result<ente_frame::Shown> {
+    fn render(&self) -> ente_frame::Result<ente_frame::Shown> {
         let photo = self.library.photo(7).unwrap();
         client(&self.server).render_photo(
             &self.album.pairing,
             photo,
             &Panel::Spectra6In13_3.profile(),
-            originals,
         )
     }
 }
@@ -540,7 +539,7 @@ fn end_to_end_slice_renders_a_picked_photo() {
 #[test]
 fn renders_originals_without_leaking_the_token() {
     let case = OriginalCase::new("IMG_0007.JPG", &jpeg(600, 800), None);
-    let shown = case.render(true).unwrap();
+    let shown = case.render().unwrap();
     assert_eq!(shown.source, Source::Original);
     assert!(shown.fallback.is_none());
     assert_eq!(
@@ -567,7 +566,7 @@ fn falls_back_to_the_thumbnail_when_the_original_fails() {
         ("truncated", image[..image.len() / 2].to_vec(), None),
     ] {
         let case = OriginalCase::new("IMG_0007.JPG", &original, tamper);
-        let shown = case.render(true).unwrap();
+        let shown = case.render().unwrap();
         assert_eq!(shown.source, Source::Thumbnail, "{name}");
         assert!(shown.fallback.is_some(), "{name}");
         assert_eq!(
@@ -578,18 +577,18 @@ fn falls_back_to_the_thumbnail_when_the_original_fails() {
         case.thumbnail.assert();
     }
     let intact = OriginalCase::new("IMG_0007.JPG", &trailing, None);
-    assert_eq!(intact.render(true).unwrap().source, Source::Original);
+    assert_eq!(intact.render().unwrap().source, Source::Original);
 }
 
 #[test]
 fn skips_originals_that_are_not_worth_fetching() {
-    let mut cases = vec![("IMG_0007.PNG", true), ("IMG_0007.JPG", false)];
+    let mut titles = vec!["IMG_0007.PNG"];
     if !cfg!(feature = "heic") {
-        cases.push(("IMG_0007.HEIC", true));
+        titles.push("IMG_0007.HEIC");
     }
-    for (title, originals) in cases {
+    for title in titles {
         let case = OriginalCase::new(title, &jpeg(600, 800), None);
-        let shown = case.render(originals).unwrap();
+        let shown = case.render().unwrap();
         assert_eq!(shown.source, Source::Thumbnail, "{title}");
         assert!(shown.fallback.is_none(), "{title}");
         case.download.expect(0).assert();
@@ -606,13 +605,13 @@ fn storage_and_token_failures_while_fetching_an_original() {
         .with_status(401)
         .with_body(r#"{"error":"invalid token"}"#)
         .create();
-    assert!(case.render(true).unwrap_err().is_unpaired());
+    assert!(case.render().unwrap_err().is_unpaired());
     revoked.remove();
     case.server
         .mock("GET", "/cast/files/download/v3/7")
         .with_status(503)
         .create();
-    let shown = case.render(true).unwrap();
+    let shown = case.render().unwrap();
     assert_eq!(shown.source, Source::Thumbnail);
     assert!(matches!(shown.fallback, Some(Error::Status(503))));
 }
@@ -624,7 +623,7 @@ const HEIC: &[u8] = include_bytes!("fixtures/apple-grid-1024.heic");
 #[test]
 fn renders_heic_originals() {
     let case = OriginalCase::new("IMG_0007.HEIC", HEIC, None);
-    let shown = case.render(true).unwrap();
+    let shown = case.render().unwrap();
     assert_eq!(shown.source, Source::Original);
     assert!(shown.fallback.is_none());
     assert_eq!(
@@ -644,7 +643,7 @@ fn falls_back_to_the_thumbnail_when_the_heic_fails() {
         ("not a heic", &jpeg(600, 800)[..]),
     ] {
         let case = OriginalCase::new("IMG_0007.HEIC", original, None);
-        let shown = case.render(true).unwrap();
+        let shown = case.render().unwrap();
         assert_eq!(shown.source, Source::Thumbnail, "{name}");
         assert!(shown.fallback.is_some(), "{name}");
         case.download.assert();

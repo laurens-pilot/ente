@@ -1,6 +1,4 @@
 mod app;
-#[cfg(feature = "bench")]
-mod bench;
 mod board;
 mod memory;
 mod network;
@@ -56,9 +54,6 @@ fn main() -> Result<()> {
         show_test_pattern(&mut board);
     }
 
-    #[cfg(feature = "bench")]
-    bench::run(&mut board, &profile);
-
     let Some(credentials) = WifiCredentials::from_build() else {
         warn!("No Wi-Fi configured; set FRAME_WIFI_SSID and FRAME_WIFI_PASSWORD at build time");
         loop {
@@ -70,22 +65,16 @@ fn main() -> Result<()> {
     let wifi = Wifi::start(peripherals.modem, event_loop, nvs.clone(), &credentials)?;
     let store = Store::open(nvs)?;
 
-    let originals = option_env!("FRAME_ORIGINALS") == Some("1");
-    info!(
-        "Original JPEGs are {}",
-        if originals { "enabled" } else { "disabled" }
-    );
     let slot_delay_minutes = slot_delay_minutes(&wifi.mac()?);
     info!("Photos change at 02:{slot_delay_minutes:02} and 14:{slot_delay_minutes:02}");
     let settings = Settings {
         profile,
-        originals,
         seed: random_seed(),
         slot_delay_minutes,
     };
     let client = Client::new(EspTransport::new(DEFAULT_ENDPOINT), DEFAULT_ENDPOINT);
     let mut controller = Controller::new(client, Hardware::new(board, wifi, store), settings);
-    if test_pattern || cfg!(feature = "bench") {
+    if test_pattern {
         controller.forget_screen();
     }
     controller.run()
