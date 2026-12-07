@@ -590,6 +590,27 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets("does not prewarm zoom layouts after mount", (tester) async {
+    await localSettings.setPhotoGridSize(3);
+    final fixture = _ZoomFixture(fileCount: 24);
+    addTearDown(fixture.controller.dispose);
+    await fixture.mount(tester, prewarm: false);
+    await tester.pump(const Duration(seconds: 2));
+
+    for (var columns = 2; columns <= 6; columns++) {
+      expect(
+        fixture.groups.cachedGridZoomLayout(
+          columns: columns,
+          headerExtent: fixture.headerExtent,
+        ),
+        isNull,
+      );
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }
 
 Finder get _overlay => find.byKey(const ValueKey("gallery-grid-zoom-overlay"));

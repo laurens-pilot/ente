@@ -3,7 +3,6 @@ import "dart:math" as math;
 import "dart:ui" as ui;
 
 import "package:flutter/material.dart";
-import "package:flutter/scheduler.dart";
 import "package:logging/logging.dart";
 import "package:photos/core/constants.dart";
 import "package:photos/models/file/dummy_file.dart";
@@ -77,7 +76,6 @@ class _GalleryGridZoomState extends State<GalleryGridZoom>
   bool _committing = false;
   double _requestedDensity = 3;
   double _catchupGap = 0;
-  Timer? _warmupTimer;
 
   @override
   void initState() {
@@ -85,47 +83,6 @@ class _GalleryGridZoomState extends State<GalleryGridZoom>
     _density.addListener(_updateSegment);
     _justifiedCatchup.addListener(_applyRequestedDensity);
     widget.groups.selectedFiles?.addListener(_selectionChanged);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _warmLayouts();
-  }
-
-  void _warmLayouts() {
-    final groups = widget.groups;
-    _warmupTimer?.cancel();
-    _warmupTimer = Timer(const Duration(milliseconds: 350), () {
-      if (!mounted ||
-          widget.groups != groups ||
-          !widget.enabled ||
-          _session != null) {
-        return;
-      }
-      if (SchedulerBinding.instance.transientCallbackCount > 0) {
-        _warmLayouts();
-        return;
-      }
-      unawaited(
-        groups
-            .prepareJustifiedZoomLayout(headerExtent: _headerExtent(groups, 2))
-            .then<void>((_) {})
-            .catchError((Object error, StackTrace stack) {
-              _logger.warning("Could not prepare zoom layout", error, stack);
-            }),
-      );
-      for (
-        var columns = photoGridSizeMin;
-        columns <= photoGridSizeMax;
-        columns++
-      ) {
-        groups.gridZoomLayout(
-          columns: columns,
-          headerExtent: _headerExtent(groups, columns),
-        );
-      }
-    });
   }
 
   double _headerExtent(GalleryGroups groups, int columns) =>
@@ -143,7 +100,6 @@ class _GalleryGridZoomState extends State<GalleryGridZoom>
       widget.groups.selectedFiles?.addListener(_selectionChanged);
       _clear();
     }
-    if (oldWidget.groups != widget.groups) _warmLayouts();
     if (!widget.enabled ||
         !identical(oldWidget.groups.allFiles, widget.groups.allFiles) ||
         oldWidget.groups.widthAvailable != widget.groups.widthAvailable ||
@@ -507,7 +463,6 @@ class _GalleryGridZoomState extends State<GalleryGridZoom>
 
   @override
   void dispose() {
-    _warmupTimer?.cancel();
     widget.groups.selectedFiles?.removeListener(_selectionChanged);
     _clear();
     _density.dispose();
