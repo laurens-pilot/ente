@@ -142,9 +142,14 @@ fn group(
         people,
     };
     let mut used = HashSet::new();
-    let mut groups = seeds.group(CLOSE_DISTANCE, false, &mut used);
-    groups.extend(seeds.group(max_distance, true, &mut used));
+    let mut groups = seeds.group(GroupingPass::CloseCopies, &mut used);
+    groups.extend(seeds.group(GroupingPass::SamePeople { max_distance }, &mut used));
     groups
+}
+
+enum GroupingPass {
+    CloseCopies,
+    SamePeople { max_distance: f64 },
 }
 
 struct Seeds<'a> {
@@ -160,7 +165,11 @@ impl Seeds<'_> {
             .filter(|people| !people.is_empty())
     }
 
-    fn group(&self, max_distance: f64, same_people: bool, used: &mut HashSet<i64>) -> Vec<Group> {
+    fn group(&self, pass: GroupingPass, used: &mut HashSet<i64>) -> Vec<Group> {
+        let (max_distance, same_people) = match pass {
+            GroupingPass::CloseCopies => (CLOSE_DISTANCE, false),
+            GroupingPass::SamePeople { max_distance } => (max_distance, true),
+        };
         let mut groups = Vec::new();
         for (seed, neighbors) in self.matches {
             if used.contains(seed) || !self.candidates.contains(seed) {
