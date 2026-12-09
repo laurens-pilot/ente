@@ -180,6 +180,21 @@ impl OrtSession {
     ) -> SessionRunResult<SessionOutputs<'s>> {
         self.0.run(inputs).map_err(session_run_error_from_ort)
     }
+
+    fn run_prepared_float_input(
+        &mut self,
+        input: &PreparedF32Input,
+        input_shape: &[i64],
+    ) -> SessionRunResult<SessionOutputs<'_>> {
+        if self.expects_f16() {
+            let input_tensor =
+                TensorRef::<half::f16>::from_array_view((input_shape, input.f16_data()))?;
+            self.run_inputs(ort::inputs![input_tensor])
+        } else {
+            let input_tensor = TensorRef::<f32>::from_array_view((input_shape, input.f32_data()))?;
+            self.run_inputs(ort::inputs![input_tensor])
+        }
+    }
 }
 
 impl BackendSession for OrtSession {
@@ -188,14 +203,7 @@ impl BackendSession for OrtSession {
         input: &PreparedF32Input,
         input_shape: &[i64],
     ) -> SessionRunResult<(Vec<i64>, Vec<f32>)> {
-        let outputs = if self.expects_f16() {
-            let input_tensor =
-                TensorRef::<half::f16>::from_array_view((input_shape, input.f16_data()))?;
-            self.run_inputs(ort::inputs![input_tensor])?
-        } else {
-            let input_tensor = TensorRef::<f32>::from_array_view((input_shape, input.f32_data()))?;
-            self.run_inputs(ort::inputs![input_tensor])?
-        };
+        let outputs = self.run_prepared_float_input(input, input_shape)?;
 
         if outputs.len() == 0 {
             return Err(MlError::Ort("missing first output tensor".to_string()).into());
@@ -223,14 +231,7 @@ impl BackendSession for OrtSession {
         input_shape: &[i64],
         consume: impl FnOnce(&[i64], BorrowedFloatTensor<'_>) -> MlResult<T>,
     ) -> SessionRunResult<T> {
-        let outputs = if self.expects_f16() {
-            let input_tensor =
-                TensorRef::<half::f16>::from_array_view((input_shape, input.f16_data()))?;
-            self.run_inputs(ort::inputs![input_tensor])?
-        } else {
-            let input_tensor = TensorRef::<f32>::from_array_view((input_shape, input.f32_data()))?;
-            self.run_inputs(ort::inputs![input_tensor])?
-        };
+        let outputs = self.run_prepared_float_input(input, input_shape)?;
 
         if outputs.len() == 0 {
             return Err(MlError::Ort("missing first output tensor".to_string()).into());
