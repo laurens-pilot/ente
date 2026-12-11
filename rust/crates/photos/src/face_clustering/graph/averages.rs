@@ -30,12 +30,11 @@ impl Cluster {
         }
     }
 
-    fn add(&mut self, embedding: &[f32], photo: i64) {
+    fn add(&mut self, embedding: &[f32]) {
         for (total, value) in self.sum.iter_mut().zip(unit_vector(embedding)) {
             *total += value;
         }
         self.faces += 1;
-        self.photos.insert(photo);
     }
 
     fn absorb(&mut self, other: Self, keep: usize, gone: usize) {
@@ -143,7 +142,12 @@ fn clusters<N: Neighbours>(input: &Input<'_, N>, linked: &Linked) -> Vec<Option<
         let embedding = input.faces[face].embedding;
         clusters[label]
             .get_or_insert_with(|| Cluster::new(embedding.len(), linked.frozen[label]))
-            .add(embedding, input.file(face));
+            .add(embedding);
+    }
+    for face in 0..input.len() {
+        if let Some(cluster) = clusters[linked.label[face]].as_mut() {
+            cluster.photos.insert(input.file(face));
+        }
     }
     for face in (0..input.len()).filter(|&face| input.is_new(face) && input.is_good(face)) {
         let label = linked.label[face];

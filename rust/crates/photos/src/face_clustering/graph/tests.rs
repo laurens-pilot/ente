@@ -51,6 +51,10 @@ struct Exact(Vec<Vec<(usize, f32)>>);
 
 impl Exact {
     fn of(faces: &[&Face]) -> Self {
+        Self::nearest(faces, faces.len())
+    }
+
+    fn nearest(faces: &[&Face], width: usize) -> Self {
         Self(
             faces
                 .iter()
@@ -65,6 +69,7 @@ impl Exact {
                         })
                         .collect();
                     row.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+                    row.truncate(width);
                     row
                 })
                 .collect(),
@@ -93,8 +98,15 @@ fn graph_face(face: &Face) -> GraphFace<'_> {
 }
 
 fn regrouped(faces: &[Face]) -> Vec<Option<usize>> {
+    regrouped_within(faces, faces.len())
+}
+
+fn regrouped_within(faces: &[Face], width: usize) -> Vec<Option<usize>> {
     let graph_faces: Vec<GraphFace<'_>> = faces.iter().map(graph_face).collect();
-    regroup(&graph_faces, &Exact::of(&faces.iter().collect::<Vec<_>>()))
+    regroup(
+        &graph_faces,
+        &Exact::nearest(&faces.iter().collect::<Vec<_>>(), width),
+    )
 }
 
 fn updated(faces: &[(Face, Membership)]) -> Vec<Option<Placement>> {
@@ -114,6 +126,15 @@ fn strong_links_join_faces_from_different_photos() {
     let groups = regrouped(&[good(1, 0.0), good(2, 10.0), good(3, 20.0), good(4, 90.0)]);
 
     assert_eq!(groups, [Some(0), Some(0), Some(0), Some(1)]);
+}
+
+#[test]
+fn strong_links_hold_when_only_one_face_lists_the_other() {
+    let listed_last = [good(1, 0.0), good(2, -30.0), good(3, -30.0), good(4, 30.0)];
+    let listed_first = [good(4, 30.0), good(1, 0.0), good(2, -30.0), good(3, -30.0)];
+
+    assert_eq!(regrouped_within(&listed_last, 2), [Some(0); 4]);
+    assert_eq!(regrouped_within(&listed_first, 2), [Some(0); 4]);
 }
 
 #[test]
@@ -209,6 +230,31 @@ fn weak_faces_skip_groups_that_hold_their_photo() {
     let groups = regrouped(&[good(1, 0.0), good(2, 1.0), weak(1, 0.5)]);
 
     assert_eq!(groups, [Some(0), Some(0), None]);
+}
+
+#[test]
+fn only_the_closest_weak_face_of_a_photo_joins_a_group() {
+    let groups = regrouped(&[good(1, 0.0), good(2, 1.0), weak(3, 5.0), weak(3, 0.5)]);
+
+    assert_eq!(groups, [Some(0), Some(0), None, Some(0)]);
+}
+
+#[test]
+fn update_keeps_new_faces_out_of_groups_holding_their_photo() {
+    let placements = updated(&[
+        (good(1, 0.0), Membership::Grouped(7)),
+        (weak(2, 0.5), Membership::Grouped(7)),
+        (good(2, 1.0), Membership::New),
+    ]);
+
+    assert_eq!(
+        placements,
+        [
+            Some(Placement::Existing(7)),
+            Some(Placement::Existing(7)),
+            Some(Placement::New(0)),
+        ]
+    );
 }
 
 #[test]

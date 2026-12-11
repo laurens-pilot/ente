@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::{Input, Neighbours, photo_rule_blocks, root, shared_photos};
@@ -48,21 +48,22 @@ pub(super) fn join_strong_links<N: Neighbours>(input: &Input<'_, N>) -> Linked {
 }
 
 fn strong_links<N: Neighbours>(input: &Input<'_, N>) -> Vec<(usize, usize)> {
-    let mut links = Vec::new();
+    let mut strongest: HashMap<(usize, usize), f32> = HashMap::new();
     for face in (0..input.len()).filter(|&face| input.is_new(face) && input.is_good(face)) {
         for (neighbour, similarity) in input.neighbours_of(face) {
             if similarity >= STRONG_LINK
                 && input.is_good(neighbour)
-                && (!input.is_new(neighbour) || neighbour > face)
                 && input.file(neighbour) != input.file(face)
             {
-                links.push((similarity, face, neighbour));
+                let pair = (face.min(neighbour), face.max(neighbour));
+                let best = strongest.entry(pair).or_insert(similarity);
+                *best = best.max(similarity);
             }
         }
     }
-    links.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
-    links
-        .into_iter()
-        .map(|(_, face, neighbour)| (face, neighbour))
-        .collect()
+    let mut links: Vec<((usize, usize), f32)> = strongest.into_iter().collect();
+    links.sort_by(|(x, x_similarity), (y, y_similarity)| {
+        y_similarity.total_cmp(x_similarity).then(x.cmp(y))
+    });
+    links.into_iter().map(|(pair, _)| pair).collect()
 }

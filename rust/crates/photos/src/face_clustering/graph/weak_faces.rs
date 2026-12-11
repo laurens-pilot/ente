@@ -6,16 +6,43 @@ const ATTACH_SIMILARITY: f64 = 0.8;
 const ATTACH_MARGIN: f64 = 0.02;
 const SMALLEST_GROUP: usize = 2;
 
+#[derive(Clone, Copy)]
+struct Choice {
+    group: usize,
+    similarity: f64,
+}
+
 pub(super) fn attach_weak_faces<N: Neighbours>(
     input: &Input<'_, N>,
     labels: &[usize],
 ) -> Vec<Option<usize>> {
     let anchors = Anchors::new(input, labels);
-    (0..input.len())
+    let choices: Vec<Option<Choice>> = (0..input.len())
         .map(|face| {
             (input.is_new(face) && input.roles[face] == Role::Weak)
-                .then(|| anchors.group_for(input, face))
+                .then(|| anchors.choice_for(input, face))
                 .flatten()
+        })
+        .collect();
+    let mut best_per_photo: HashMap<(usize, i64), (usize, f64)> = HashMap::new();
+    for (face, choice) in choices.iter().enumerate() {
+        let Some(choice) = choice else {
+            continue;
+        };
+        let best = best_per_photo
+            .entry((choice.group, input.file(face)))
+            .or_insert((face, choice.similarity));
+        if choice.similarity > best.1 {
+            *best = (face, choice.similarity);
+        }
+    }
+    choices
+        .iter()
+        .enumerate()
+        .map(|(face, choice)| {
+            choice
+                .filter(|choice| best_per_photo[&(choice.group, input.file(face))].0 == face)
+                .map(|choice| choice.group)
         })
         .collect()
 }
@@ -49,7 +76,7 @@ impl<'a> Anchors<'a> {
         }
     }
 
-    fn group_for<N: Neighbours>(&self, input: &Input<'_, N>, face: usize) -> Option<usize> {
+    fn choice_for<N: Neighbours>(&self, input: &Input<'_, N>, face: usize) -> Option<Choice> {
         let mut best: Vec<(usize, f32)> = Vec::new();
         for (neighbour, similarity) in input.neighbours_of(face) {
             let label = self.labels[neighbour];
@@ -78,7 +105,11 @@ impl<'a> Anchors<'a> {
             .photos
             .get(&target)
             .is_some_and(|photos| photos.contains(&input.file(face)));
-        (top >= ATTACH_SIMILARITY && top - runner_up >= ATTACH_MARGIN && !shares_a_photo)
-            .then_some(target)
+        (top >= ATTACH_SIMILARITY && top - runner_up >= ATTACH_MARGIN && !shares_a_photo).then_some(
+            Choice {
+                group: target,
+                similarity: top,
+            },
+        )
     }
 }
