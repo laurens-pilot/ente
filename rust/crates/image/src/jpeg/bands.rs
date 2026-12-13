@@ -62,7 +62,7 @@ pub(super) fn decode(
     if threads < 2 {
         return None;
     }
-    let layout = RestartLayout::find(bytes, scan, source)?;
+    let layout = BandLayout::find(bytes, scan, source)?;
     let bands = layout.bands(
         (MAX_WORKERS * BANDS_PER_WORKER).min((pixels / MIN_BAND_PIXELS) as usize),
         target,
@@ -84,7 +84,7 @@ fn worth_banding(pixels: u64, scan_bytes: usize) -> bool {
 }
 
 fn decode_bands(
-    layout: &RestartLayout<'_>,
+    layout: &BandLayout<'_>,
     bands: &[Band],
     output: Output<'_>,
     workers: usize,
@@ -102,7 +102,7 @@ fn decode_bands(
 }
 
 fn decode_marked_bands(
-    layout: &RestartLayout<'_>,
+    layout: &BandLayout<'_>,
     restarts: &[usize],
     bands: &[Band],
     output: Output<'_>,
@@ -155,7 +155,7 @@ struct Ready<'a> {
 }
 
 fn decode_prescanned_bands(
-    layout: &RestartLayout<'_>,
+    layout: &BandLayout<'_>,
     coding: &EntropyCoding,
     bands: &[Band],
     output: Output<'_>,
@@ -199,14 +199,14 @@ fn decode_prescanned_bands(
                 for _ in 1..workers {
                     scope.spawn(|_| work());
                 }
-                let mut starts = Vec::with_capacity(layout.intervals() + 1);
+                let mut starts = Vec::with_capacity(layout.mcu_row_count() + 1);
                 let mut next_band = 0;
-                let scanned = coding.prescan(data, |row, start| {
+                let scanned = coding.prescan(data, |mcu_row, start| {
                     starts.push(start);
                     while let Some(band) = bands.get(next_band)
-                        && band.intervals.end <= row
+                        && band.mcu_rows.end <= mcu_row
                     {
-                        let start = &starts[band.intervals.start];
+                        let start = &starts[band.mcu_rows.start];
                         let Some(region) = regions[next_band].take() else {
                             return false;
                         };
@@ -217,7 +217,7 @@ fn decode_prescanned_bands(
                             band: next_band,
                             region,
                             start: start.clone(),
-                            end: starts[band.intervals.end].position,
+                            end: starts[band.mcu_rows.end].position,
                         };
                         let Ok(mut state) = ready.lock() else {
                             return false;
@@ -257,7 +257,7 @@ fn next_job<'a>(ready: &Mutex<Ready<'a>>, available: &Condvar) -> Option<Job<'a>
 }
 
 fn decode_band(
-    layout: &RestartLayout<'_>,
+    layout: &BandLayout<'_>,
     band: &Band,
     jpeg: &[u8],
     target: &Dimensions,
@@ -292,7 +292,7 @@ fn decode_band(
 }
 
 fn decode_band_rows(
-    layout: &RestartLayout<'_>,
+    layout: &BandLayout<'_>,
     band: &Band,
     jpeg: &[u8],
     color: ColorSpace,
@@ -304,10 +304,11 @@ fn decode_band_rows(
     decoder.set_options(decoder.options().jpeg_set_out_colorspace(color));
     let width = layout.width;
     let decoded_row_bytes = width as usize * color.num_components();
-    let skip = band.rows.start - layout.top(band.intervals.start);
+    let skip = band.rows.start - layout.mcu_row_top(band.mcu_rows.start);
     let kept = skip..skip + band.rows.len() as u32;
     let mut session = decoder.scanline_output();
-    let expected_rows = layout.top(band.intervals.end) - layout.top(band.intervals.start);
+    let expected_rows =
+        layout.mcu_row_top(band.mcu_rows.end) - layout.mcu_row_top(band.mcu_rows.start);
     decode_rows(&mut session, decoded_row_bytes, expected_rows, |y, rows| {
         let count = (rows.len() / decoded_row_bytes) as u32;
         let first = y.max(kept.start);
@@ -327,7 +328,7 @@ fn decode_band_rows(
 }
 
 struct Band {
-    intervals: Range<usize>,
+    mcu_rows: Range<usize>,
     rows: Range<u32>,
     output: Range<u32>,
 }
@@ -337,20 +338,20 @@ enum Boundaries {
     Prescanned(EntropyCoding),
 }
 
-struct RestartLayout<'a> {
+struct BandLayout<'a> {
     bytes: &'a [u8],
     header: Vec<u8>,
     height_offset: usize,
     width: u32,
     height: u32,
-    interval_rows: u32,
-    intervals: usize,
+    mcu_row_height: u32,
+    mcu_row_count: usize,
     data: Range<usize>,
     boundaries: Boundaries,
     vertically_subsampled: bool,
 }
 
-impl<'a> RestartLayout<'a> {
+impl<'a> BandLayout<'a> {
     fn find(bytes: &'a [u8], scan: &Scan, source: &Dimensions) -> Option<Self> {
         let mut header = START_OF_IMAGE.to_vec();
         let mut frame = None;
@@ -404,7 +405,7 @@ impl<'a> RestartLayout<'a> {
         }) {
             return None;
         }
-        let (mcu_width, mcu_height) = if components == 1 {
+        let (mcu_width, mcu_row_height) = if components == 1 {
             (8, 8)
         } else {
             (8 * horizontal, 8 * u32::from(vertical))
@@ -413,8 +414,7 @@ impl<'a> RestartLayout<'a> {
         if mcu_columns == 0 {
             return None;
         }
-        let interval_rows = mcu_height;
-        let intervals = source.height.div_ceil(interval_rows) as usize;
+        let mcu_row_count = source.height.div_ceil(mcu_row_height) as usize;
         let data = scan.header.end..bytes.len().checked_sub(END_OF_IMAGE.len())?;
         let boundaries = match u32::from(restart_interval) {
             0 if scan.restarts.is_empty() => Boundaries::Prescanned(EntropyCoding::new(
@@ -422,10 +422,10 @@ impl<'a> RestartLayout<'a> {
                 &huffman_segments,
                 scan_fields?,
                 mcu_columns,
-                intervals as u32,
+                mcu_row_count as u32,
             )?),
             interval if interval == mcu_columns => {
-                Boundaries::Markers(scan.restarts.get(..intervals - 1)?.to_vec())
+                Boundaries::Markers(scan.restarts.get(..mcu_row_count - 1)?.to_vec())
             }
             _ => return None,
         };
@@ -435,8 +435,8 @@ impl<'a> RestartLayout<'a> {
             height_offset,
             width: source.width,
             height: source.height,
-            interval_rows,
-            intervals,
+            mcu_row_height,
+            mcu_row_count,
             data,
             boundaries,
             vertically_subsampled: components > 1
@@ -444,12 +444,12 @@ impl<'a> RestartLayout<'a> {
         })
     }
 
-    fn intervals(&self) -> usize {
-        self.intervals
+    fn mcu_row_count(&self) -> usize {
+        self.mcu_row_count
     }
 
-    fn top(&self, interval: usize) -> u32 {
-        (interval as u64 * u64::from(self.interval_rows)).min(u64::from(self.height)) as u32
+    fn mcu_row_top(&self, mcu_row: usize) -> u32 {
+        (mcu_row as u64 * u64::from(self.mcu_row_height)).min(u64::from(self.height)) as u32
     }
 
     fn dimensions(&self) -> Dimensions {
@@ -461,12 +461,12 @@ impl<'a> RestartLayout<'a> {
 
     fn bands(&self, count: usize, target: &Dimensions) -> Vec<Band> {
         let source = self.dimensions();
-        let intervals = self.intervals();
-        let count = count.min(intervals);
+        let mcu_row_count = self.mcu_row_count();
+        let count = count.min(mcu_row_count);
         let first_output_row = |index: usize| {
-            let interval = intervals * index / count;
-            let top = self.top(interval);
-            let row = if self.vertically_subsampled && interval > 0 && interval < intervals {
+            let mcu_row = mcu_row_count * index / count;
+            let top = self.mcu_row_top(mcu_row);
+            let row = if self.vertically_subsampled && mcu_row > 0 && mcu_row < mcu_row_count {
                 top - 1
             } else {
                 top
@@ -479,7 +479,7 @@ impl<'a> RestartLayout<'a> {
             .map(|output| {
                 let rows = Downsampler::source_rows(&source, target, &output);
                 Band {
-                    intervals: self.covering(&rows),
+                    mcu_rows: self.covering_mcu_rows(&rows),
                     rows,
                     output,
                 }
@@ -487,28 +487,28 @@ impl<'a> RestartLayout<'a> {
             .collect()
     }
 
-    fn covering(&self, rows: &Range<u32>) -> Range<usize> {
+    fn covering_mcu_rows(&self, rows: &Range<u32>) -> Range<usize> {
         let context = u32::from(self.vertically_subsampled);
-        let first = rows.start.saturating_sub(context) / self.interval_rows;
-        let last = (rows.end + context).div_ceil(self.interval_rows);
-        first as usize..(last as usize).min(self.intervals())
+        let first = rows.start.saturating_sub(context) / self.mcu_row_height;
+        let last = (rows.end + context).div_ceil(self.mcu_row_height);
+        first as usize..(last as usize).min(self.mcu_row_count())
     }
 
-    fn scan_data(&self, restarts: &[usize], intervals: &Range<usize>) -> &'a [u8] {
-        let start = match intervals.start {
+    fn scan_data(&self, restarts: &[usize], mcu_rows: &Range<usize>) -> &'a [u8] {
+        let start = match mcu_rows.start {
             0 => self.data.start,
-            interval => restarts[interval - 1] + 2,
+            mcu_row => restarts[mcu_row - 1] + 2,
         };
-        let end = if intervals.end == self.intervals() {
+        let end = if mcu_rows.end == self.mcu_row_count() {
             self.data.end
         } else {
-            restarts[intervals.end - 1] + 2
+            restarts[mcu_rows.end - 1] + 2
         };
         &self.bytes[start..end]
     }
 
     fn band_height(&self, band: &Band) -> u16 {
-        (self.top(band.intervals.end) - self.top(band.intervals.start)) as u16
+        (self.mcu_row_top(band.mcu_rows.end) - self.mcu_row_top(band.mcu_rows.start)) as u16
     }
 
     fn prescanned_band_jpeg(
@@ -527,7 +527,7 @@ impl<'a> RestartLayout<'a> {
     }
 
     fn band_jpeg(&self, restarts: &[usize], band: &Band) -> ImageResult<Vec<u8>> {
-        let data = self.scan_data(restarts, &band.intervals);
+        let data = self.scan_data(restarts, &band.mcu_rows);
         let height = self.band_height(band);
         let mut jpeg = Vec::new();
         jpeg.try_reserve_exact(self.header.len() + data.len() + END_OF_IMAGE.len())
@@ -543,7 +543,7 @@ impl<'a> RestartLayout<'a> {
         let largest_band = match &self.boundaries {
             Boundaries::Markers(restarts) => bands
                 .iter()
-                .map(|band| self.scan_data(restarts, &band.intervals).len())
+                .map(|band| self.scan_data(restarts, &band.mcu_rows).len())
                 .max()
                 .unwrap_or_default() as u64,
             Boundaries::Prescanned(_) => 2 * self.data.len() as u64 + 64,
@@ -663,8 +663,8 @@ mod tests {
         }
     }
 
-    fn layout<'a>(bytes: &'a [u8], width: u16, height: u16) -> Option<RestartLayout<'a>> {
-        RestartLayout::find(
+    fn layout<'a>(bytes: &'a [u8], width: u16, height: u16) -> Option<BandLayout<'a>> {
+        BandLayout::find(
             bytes,
             &read_scan(bytes).unwrap(),
             &dimensions(width, height),
@@ -772,9 +772,9 @@ mod tests {
         files
     }
 
-    fn band_counts(layout: &RestartLayout<'_>) -> impl Iterator<Item = usize> {
-        let intervals = layout.intervals();
-        (2..=intervals.min(7)).chain([intervals])
+    fn band_counts(layout: &BandLayout<'_>) -> impl Iterator<Item = usize> {
+        let mcu_row_count = layout.mcu_row_count();
+        (2..=mcu_row_count.min(7)).chain([mcu_row_count])
     }
 
     #[test]
@@ -870,7 +870,7 @@ mod tests {
                     .unwrap()
                     .image
                     .rgb;
-                    for count in [2, 5, layout.intervals()] {
+                    for count in [2, 5, layout.mcu_row_count()] {
                         let bands = layout.bands(count, &target);
                         assert_eq!(
                             decode_bands(
@@ -958,7 +958,7 @@ mod tests {
                 let expected = decoded
                     .as_ref()
                     .map(|rgb| downscaled(rgb, &source, &target));
-                for count in [2, 5, layout.intervals()] {
+                for count in [2, 5, layout.mcu_row_count()] {
                     let bands = layout.bands(count, &target);
                     assert_eq!(
                         decode_bands(&layout, &bands, upright(&target), 4, ColorSpace::RGB, None),
@@ -1183,10 +1183,10 @@ mod tests {
         assert_eq!(scan.restarts.len(), MAX_RESTART_MARKERS);
         let budget = MemoryBudget::new(64 * 1024);
         let layout = budget
-            .enter(|| RestartLayout::find(&bytes, &scan, &dimensions(width, height)))
+            .enter(|| BandLayout::find(&bytes, &scan, &dimensions(width, height)))
             .unwrap();
         assert!(!budget.is_exceeded());
-        assert_eq!(layout.intervals(), usize::from(height.div_ceil(16)));
+        assert_eq!(layout.mcu_row_count(), usize::from(height.div_ceil(16)));
         let bands = layout.bands(4, &layout.dimensions());
         assert_eq!(
             decode_bands(
@@ -1257,7 +1257,7 @@ mod tests {
     }
 
     fn decode_each_band_within_its_allowance(
-        layout: &RestartLayout<'_>,
+        layout: &BandLayout<'_>,
         bands: &[Band],
         target: &Dimensions,
         profile: Option<&[u8]>,
@@ -1285,8 +1285,8 @@ mod tests {
                         Boundaries::Prescanned(coding) => layout.prescanned_band_jpeg(
                             coding,
                             band,
-                            &starts[band.intervals.start],
-                            starts[band.intervals.end].position,
+                            &starts[band.mcu_rows.start],
+                            starts[band.mcu_rows.end].position,
                         )?,
                     };
                     decode_band(
@@ -1553,7 +1553,7 @@ mod tests {
         assert!(
             bands
                 .iter()
-                .any(|band| !coding.can_restart(&starts[band.intervals.start]))
+                .any(|band| !coding.can_restart(&starts[band.mcu_rows.start]))
         );
         let banded = in_four_threads(|| {
             decode(
