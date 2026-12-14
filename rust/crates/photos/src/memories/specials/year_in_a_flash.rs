@@ -137,14 +137,14 @@ fn first_new_scene<'p>(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     use crate::memories::calendar::MICROS_PER_DAY;
     use crate::memories::specials::tests::{Clip, NOW};
     use crate::memories::tests::{file, file_at, micros, period};
     use crate::memories::{
-        MemoriesRequest, Memory, MemoryFile, MemoryKind, MlInputs, ShownSpecial, SpecialFormat,
-        compute_smart_memories,
+        FaceWeights, MemoriesRequest, Memory, MemoryFile, MemoryKind, MlInputs, ShownSpecial,
+        SpecialFormat, compute_smart_memories,
     };
 
     fn every_other_day(year: i64, first_id: i64, photos_per_day: i64) -> Vec<MemoryFile> {
@@ -227,10 +227,14 @@ mod tests {
     #[test]
     fn frames_prefer_the_best_photo_that_does_not_repeat_the_previous_scene() {
         let files = every_other_day(2023, 1, 3);
-        let face_weights: HashMap<i64, u32> = files
+        let named = FaceWeights {
+            total: 10,
+            ..FaceWeights::default()
+        };
+        let face_weights = files
             .iter()
             .filter(|file| file.id % 3 == 2)
-            .map(|file| (file.id, 10))
+            .map(|file| (file.id, named))
             .collect();
         let scenes = files
             .iter()

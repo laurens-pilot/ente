@@ -116,9 +116,15 @@ impl Period {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FaceWeights {
+    pub total: u32,
+    pub best_bonus: f32,
+}
+
 pub struct MlInputs<'m> {
     pub clip: &'m dyn ClipVectors,
-    pub face_weights: HashMap<i64, u32>,
+    pub face_weights: HashMap<i64, FaceWeights>,
     pub people: PeopleInputs,
 }
 
@@ -142,6 +148,7 @@ pub trait ClipVectors {
 }
 
 pub(super) trait PhotoSignals {
+    fn selection_score(&self, file_id: i64) -> f32;
     fn face_weight(&self, file_id: i64) -> u32;
     fn nostalgia(&self, file_id: i64) -> Option<f32>;
     fn similarity(&self, file_id: i64, other_file_id: i64) -> Result<Option<f32>>;

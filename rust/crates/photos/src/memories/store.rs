@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use super::compute_smart_memories;
-use super::input::{CityLookup, MemoriesRequest, MlInputs, PeopleInputs, Period, UnnamedCluster};
+use super::input::{
+    CityLookup, FaceWeights, MemoriesRequest, MlInputs, PeopleInputs, Period, UnnamedCluster,
+};
 use super::output::SmartMemories;
 use super::people::shows_unnamed_clusters;
 use crate::ml_db::{MlDb, try_file_id_from_face_id};
@@ -10,6 +12,8 @@ use crate::ml_store::{Error, FillState, Index, MlStore, Result};
 
 const NAMED_FACE_WEIGHT: u32 = 10;
 const OTHER_FACE_WEIGHT: u32 = 1;
+const FAMILIAR_FACE_BONUS: f32 = 25.0;
+const OTHER_FACE_BONUS: f32 = 5.0;
 
 pub fn compute_smart_memories_from_store(
     request: &MemoriesRequest,
@@ -44,10 +48,10 @@ fn load_ml_inputs<'s>(store: &'s MlStore, request: &MemoriesRequest) -> Result<M
     let db = store.db();
     let NamedFaces {
         file_ids_by_person,
-        face_ids,
+        familiar_by_face,
     } = named_faces(db, request)?;
-    let (face_counts, face_weights) = face_counts_and_weights(db, &face_ids)?;
-    drop(face_ids);
+    let (face_counts, face_weights) = face_counts_and_weights(db, &familiar_by_face)?;
+    drop(familiar_by_face);
     let unnamed_clusters = if shows_unnamed_clusters(request) {
         unnamed_clusters(db, request)?
     } else {
@@ -66,27 +70,27 @@ fn load_ml_inputs<'s>(store: &'s MlStore, request: &MemoriesRequest) -> Result<M
 
 struct NamedFaces {
     file_ids_by_person: HashMap<String, HashSet<i64>>,
-    face_ids: HashSet<String>,
+    familiar_by_face: HashMap<String, bool>,
 }
 
 fn named_faces(db: &MlDb, request: &MemoriesRequest) -> Result<NamedFaces> {
-    let person_ids: HashSet<&str> = request
+    let familiar_by_person: HashMap<&str, bool> = request
         .people
         .iter()
-        .map(|person| person.id.as_str())
+        .map(|person| (person.id.as_str(), !person.is_ignored))
         .collect();
     let mut faces = NamedFaces {
         file_ids_by_person: HashMap::new(),
-        face_ids: HashSet::new(),
+        familiar_by_face: HashMap::new(),
     };
     db.for_each_person_face_id(|person_id, face_id| {
-        if person_ids.contains(person_id.as_str()) {
+        if let Some(&familiar) = familiar_by_person.get(person_id.as_str()) {
             faces
                 .file_ids_by_person
                 .entry(person_id)
                 .or_default()
                 .extend(try_file_id_from_face_id(&face_id));
-            faces.face_ids.insert(face_id);
+            *faces.familiar_by_face.entry(face_id).or_default() |= familiar;
         }
     })?;
     Ok(faces)
@@ -94,11 +98,11 @@ fn named_faces(db: &MlDb, request: &MemoriesRequest) -> Result<NamedFaces> {
 
 fn face_counts_and_weights(
     db: &MlDb,
-    named_face_ids: &HashSet<String>,
-) -> Result<(HashMap<i64, u32>, HashMap<i64, u32>)> {
+    familiar_by_face: &HashMap<String, bool>,
+) -> Result<(HashMap<i64, u32>, HashMap<i64, FaceWeights>)> {
     let mut face_counts = HashMap::new();
-    let mut face_weights = HashMap::new();
-    db.for_each_face_id_and_score(|file_id, face_id, score| {
+    let mut face_weights = HashMap::<i64, FaceWeights>::new();
+    db.for_each_face_quality(|file_id, face_id, score, low_quality| {
         if score < 0.0 {
             return;
         }
@@ -107,12 +111,17 @@ fn face_counts_and_weights(
             return;
         }
         *count += 1;
-        let weight = if named_face_ids.contains(&face_id) {
-            NAMED_FACE_WEIGHT
-        } else {
-            OTHER_FACE_WEIGHT
+        let (weight, mut bonus) = match familiar_by_face.get(&face_id) {
+            Some(true) => (NAMED_FACE_WEIGHT, FAMILIAR_FACE_BONUS),
+            Some(false) => (NAMED_FACE_WEIGHT, OTHER_FACE_BONUS),
+            None => (OTHER_FACE_WEIGHT, OTHER_FACE_BONUS),
         };
-        *face_weights.entry(file_id).or_insert(0) += weight;
+        if low_quality {
+            bonus *= 0.5;
+        }
+        let weights = face_weights.entry(file_id).or_default();
+        weights.total += weight;
+        weights.best_bonus = weights.best_bonus.max(bonus);
     })?;
     Ok((face_counts, face_weights))
 }
@@ -270,6 +279,71 @@ mod tests {
     }
 
     #[test]
+    fn on_this_day_prefers_a_clear_familiar_face_to_a_crowd_or_a_blurry_face() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = MlStore::open(directory.path().join("ente.ml.db")).unwrap();
+        let db = store.db();
+        let mut faces: Vec<_> = (0..11).map(|i| face(&format!("1_{i}"))).collect();
+        faces.extend(["2_a", "3_a", "3_b", "4_a", "5_a", "5_b", "6_a"].map(face));
+        for row in &mut faces {
+            match row.file_id {
+                3 => row.blur = 20.0,
+                5 => row.score = 0.7,
+                _ => {}
+            }
+        }
+        db.bulk_insert_faces(&faces).unwrap();
+        db.update_face_id_to_cluster_id(
+            &(2..=6)
+                .map(|id| (format!("{id}_a"), "named".to_owned()))
+                .collect(),
+        )
+        .unwrap();
+        db.assign_cluster_to_person("alice", "named").unwrap();
+        let mut files = files_on(1, "2022-10-30", 20);
+        files.extend(files_on(21, "2023-10-30", 20));
+        let request = MemoriesRequest {
+            files,
+            people: vec![person("alice")],
+            ..MemoriesRequest::default()
+        };
+
+        let day = memories(&store, &request).remove(0);
+        assert_eq!(day.kind, MemoryKind::OnThisDay);
+        assert_eq!(&day.file_ids[..3], &[2, 4, 6]);
+    }
+
+    #[test]
+    fn only_the_best_face_counts_and_ignored_people_get_no_familiarity_bonus() {
+        let (_directory, store) = library();
+        let mut faces = ["1_a", "2_a", "4_c"].map(face);
+        faces[0].score = 0.8;
+        faces[0].blur = 50.0;
+        faces[1].score = 0.79;
+        faces[1].blur = 49.0;
+        faces[2].blur = 49.0;
+        store.db().bulk_insert_faces(&faces).unwrap();
+        let request = MemoriesRequest {
+            people: vec![
+                person("alice"),
+                MemoryPerson {
+                    is_ignored: true,
+                    ..person("bob")
+                },
+            ],
+            ..MemoriesRequest::default()
+        };
+
+        let inputs = load_ml_inputs(&store, &request).unwrap();
+
+        assert_eq!(
+            [1, 2, 3, 4].map(|id| inputs.face_weights[&id].best_bonus),
+            [25.0, 12.5, 5.0, 2.5]
+        );
+        assert_eq!(inputs.face_weights[&3].total, 10);
+    }
+
+    #[test]
     fn inputs_count_faces_weight_named_people_and_skip_assigned_clusters() {
         let (_directory, store) = library();
         store
@@ -292,8 +366,18 @@ mod tests {
 
         assert_eq!(store.fill_state(Index::Clip).unwrap(), FillState::Filled);
         assert_eq!(
-            inputs.face_weights,
-            HashMap::from([(1, 11), (2, 10), (3, 1), (4, 1), (5, 1)])
+            inputs
+                .face_weights
+                .into_iter()
+                .map(|(id, w)| (id, (w.total, w.best_bonus)))
+                .collect::<HashMap<_, _>>(),
+            HashMap::from([
+                (1, (11, 25.0)),
+                (2, (10, 25.0)),
+                (3, (1, 5.0)),
+                (4, (1, 5.0)),
+                (5, (1, 5.0))
+            ])
         );
         assert_eq!(
             inputs.people.face_counts,
@@ -367,8 +451,8 @@ mod tests {
         let inputs = load_ml_inputs(&store, &request).unwrap();
 
         assert!(inputs.people.unnamed_clusters.is_empty());
-        assert_eq!(inputs.face_weights[&1], 11);
-        assert_eq!(inputs.face_weights[&3], 10);
+        assert_eq!(inputs.face_weights[&1].total, 11);
+        assert_eq!(inputs.face_weights[&3].total, 10);
         assert_eq!(
             inputs.people.person_file_ids["carol"],
             HashSet::from([1, 2, 6])

@@ -81,7 +81,7 @@ impl Day<'_> {
                 location: mean_location(&self.members),
                 location_name: places.base_name(&self.members),
             }),
-            &selector.best_over_time(photos, FRAMES)?,
+            &selector.faces_first_over_time(photos, FRAMES)?,
             period,
         ))
     }

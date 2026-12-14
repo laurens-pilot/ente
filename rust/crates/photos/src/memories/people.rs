@@ -278,7 +278,7 @@ impl<'a> People<'a> {
             PeopleMemoryType::YouAndThem => 1,
         };
         let photos = if candidate.memory_type == PeopleMemoryType::LastTimeYouSawThem {
-            selector.best_over_time(candidate.photos.to_vec(), MAX_MEMORY_ITEMS)?
+            selector.faces_first_over_time(candidate.photos.to_vec(), MAX_MEMORY_ITEMS)?
         } else {
             self.photos(candidate, minimum)?
         };
