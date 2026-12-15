@@ -22,6 +22,7 @@ import "package:photos/services/app_navigation_service.dart";
 import "package:photos/services/christmas_app_icon_service.dart";
 import "package:photos/services/home_widget_service.dart";
 import "package:photos/services/machine_learning/face_ml/face_clustering/graph_face_clustering.dart";
+import "package:photos/services/machine_learning/ml_indexing_runtime.dart";
 import "package:photos/services/machine_learning/ml_run_control.dart";
 import "package:photos/services/machine_learning/ml_service.dart";
 import "package:photos/services/memory_home_widget_service.dart";
@@ -58,6 +59,7 @@ class _EnteAppState extends State<EnteApp> with WidgetsBindingObserver {
   late Locale? locale;
   late StreamSubscription<MemoriesChangedEvent> _memoriesChangedSubscription;
   final _logger = Logger("EnteAppState");
+  final _liteRtInteraction = MLIndexingRuntime.instance.liteRtInteraction;
   late StreamSubscription<PeopleChangedEvent> _peopleChangedSubscription;
   late Debouncer _changeCallbackDebouncer;
   StreamSubscription<MediaExtentionAction>? _intentActionSubscription;
@@ -88,6 +90,9 @@ class _EnteAppState extends State<EnteApp> with WidgetsBindingObserver {
       );
     }
     WidgetsBinding.instance.addObserver(this);
+    _liteRtInteraction.setForeground(
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    );
     setupSubscription();
     if (!_isPickerLaunch) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -232,10 +237,19 @@ class _EnteAppState extends State<EnteApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
+    final onLiteRtPointerInput = Platform.isAndroid
+        ? _liteRtInteraction.onPointerInput
+        : null;
+    final app = Listener(
       onPointerDown: (event) {
         computeController.onUserInteraction();
+        onLiteRtPointerInput?.call(event);
       },
+      onPointerMove: onLiteRtPointerInput,
+      onPointerUp: onLiteRtPointerInput,
+      onPointerSignal: onLiteRtPointerInput,
+      onPointerPanZoomStart: onLiteRtPointerInput,
+      onPointerPanZoomUpdate: onLiteRtPointerInput,
       child: AdaptiveTheme(
         light: lightThemeData,
         dark: darkThemeData,
@@ -259,11 +273,17 @@ class _EnteAppState extends State<EnteApp> with WidgetsBindingObserver {
         ),
       ),
     );
+    if (!Platform.isAndroid) return app;
+    return NotificationListener<ScrollUpdateNotification>(
+      onNotification: _liteRtInteraction.onScrollUpdate,
+      child: app,
+    );
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _liteRtInteraction.setForeground(false);
     _memoriesChangedSubscription.cancel();
     _peopleChangedSubscription.cancel();
     _changeCallbackDebouncer.cancelDebounceTimer();
@@ -275,6 +295,7 @@ class _EnteAppState extends State<EnteApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final String stateChangeReason = 'app -> $state';
+    _liteRtInteraction.setForeground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) {
       final lastAppOpenTime = AppLifecycleService.instance.getLastAppOpenTime();
       AppLifecycleService.instance.onAppInForeground(

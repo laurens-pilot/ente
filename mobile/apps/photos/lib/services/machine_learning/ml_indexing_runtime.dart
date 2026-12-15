@@ -11,6 +11,7 @@ import "package:photos/models/ml/ml_versions.dart"
         mlIndexFlagWebGPU;
 import "package:photos/service_locator.dart" show flagService, localSettings;
 import "package:photos/services/machine_learning/litert_inference_policy.dart";
+import "package:photos/services/machine_learning/litert_interaction.dart";
 import "package:photos/services/machine_learning/ml_exceptions.dart";
 import "package:photos/services/machine_learning/ml_model_download_service.dart";
 import "package:photos/services/machine_learning/ml_result.dart";
@@ -39,6 +40,9 @@ class MLIndexingRuntime {
   _RuntimeArgs? _runtimeArgs;
   ({String assetsDir, bool preparePets, bool useLiteRt})? _initializedRuntime;
   final Set<int> _runtimeFlagCombinations = {};
+  final liteRtInteraction = LiteRtInteraction(
+    (interacting) => rust_ml.setLiteRtInteracting(interacting: interacting),
+  );
 
   bool shouldPauseIndexingAndClustering = false;
 
@@ -53,7 +57,7 @@ class MLIndexingRuntime {
         final runtimeArgs = _runtimeArgs ?? await _buildRuntimeArgs();
         final enableWebGpu = await webGpuExecutionPolicy.isEligible();
         if (shouldPauseIndexingAndClustering) return null;
-        _runtimeArgs = runtimeArgs;
+        _setRuntimeArgs(runtimeArgs);
         try {
           return await analyzeImageRust(
             enteFileID: instruction.fileKey,
@@ -106,6 +110,8 @@ class MLIndexingRuntime {
         preparePets: runtimeArgs.preparePets,
         useLiteRt: runtimeArgs.useLiteRt,
       );
+      final previousArgs = _runtimeArgs;
+      _setRuntimeArgs(runtimeArgs);
       if (_initializedRuntime != runtime) {
         try {
           await rust_ml.initMlRuntime(
@@ -115,12 +121,15 @@ class MLIndexingRuntime {
             runPets: runtimeArgs.preparePets,
             useLitert: runtimeArgs.useLiteRt,
           );
-        } on rust_ml.RustMlError_ModelDownloadNetwork catch (e) {
-          throw ModelDownloadNetworkException(e.message);
+        } catch (e) {
+          _setRuntimeArgs(previousArgs);
+          if (e is rust_ml.RustMlError_ModelDownloadNetwork) {
+            throw ModelDownloadNetworkException(e.message);
+          }
+          rethrow;
         }
         _initializedRuntime = runtime;
       }
-      _runtimeArgs = runtimeArgs;
     });
   }
 
@@ -134,12 +143,17 @@ class MLIndexingRuntime {
       } catch (e, s) {
         _logger.warning("Could not release Rust runtime", e, s);
       }
-      _runtimeArgs = null;
+      _setRuntimeArgs(null);
       _initializedRuntime = null;
     } finally {
       _releaseSlots(_maxAnalysesInFlight);
       _logAndResetRuntimeSummary();
     }
+  }
+
+  void _setRuntimeArgs(_RuntimeArgs? args) {
+    _runtimeArgs = args;
+    liteRtInteraction.setEnabled(args?.useLiteRt ?? false);
   }
 
   Future<T> _runInSlots<T>(int slots, Future<T> Function() operation) async {

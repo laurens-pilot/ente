@@ -3,6 +3,8 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::atomic::Ordering,
+    time::Duration,
 };
 
 use ente_assets::download::sha256_file;
@@ -92,9 +94,16 @@ impl Chain {
                     .run_shared(LITERT_SIGNATURE_INDEX, &inputs, &mut [output]);
             }
             let mut outputs: Vec<_> = free[..stage.output_count].iter_mut().collect();
-            stage
-                .compiled
-                .run_and_wait(LITERT_SIGNATURE_INDEX, &inputs, &mut outputs)?;
+            if super::LITERT_INTERACTING.load(Ordering::Relaxed) {
+                stage
+                    .compiled
+                    .run_and_wait(LITERT_SIGNATURE_INDEX, &inputs, &mut outputs)?;
+                std::thread::sleep(Duration::from_millis(2));
+            } else {
+                stage
+                    .compiled
+                    .run_shared(LITERT_SIGNATURE_INDEX, &inputs, &mut outputs)?;
+            }
             produced += stage.output_count;
         }
         Err(LiteRtError::InvalidInput(
@@ -142,9 +151,9 @@ pub(super) fn build(
             model_path: path.to_str().ok_or_else(|| runtime("invalid cache path"))?,
             ..*request
         };
-        let (compiled, inputs, outputs) = compile(&part).map_err(runtime)?;
         let first = index == 0;
         let last = index + 1 == recipes.len();
+        let (compiled, inputs, outputs) = compile(&part, last).map_err(runtime)?;
         if (first && inputs.len() != 1) || (last && outputs.len() != 1) {
             return Err(runtime("expected single input and output"));
         }

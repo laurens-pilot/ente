@@ -57,6 +57,11 @@ impl LiteRtProvider {
 }
 
 static LITERT_GPU_ENABLED: AtomicBool = AtomicBool::new(cfg!(target_os = "android"));
+static LITERT_INTERACTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_litert_interacting(interacting: bool) {
+    LITERT_INTERACTING.store(interacting, Ordering::Relaxed);
+}
 
 #[cfg(test)]
 pub(crate) fn set_gpu_enabled(enabled: bool) {
@@ -262,6 +267,7 @@ fn build_cpu_options_toml(num_threads: i64) -> Result<String, String> {
 fn build_gpu_options_toml(
     precision: GpuPrecision,
     cache: Option<&GpuProgramCache>,
+    wait_for_completion: bool,
 ) -> Result<String, String> {
     let mut toml = String::new();
     push_toml_int(&mut toml, "backend", 0)?;
@@ -273,7 +279,11 @@ fn build_gpu_options_toml(
             GpuPrecision::Fp32 => PRECISION_FP32,
         },
     )?;
-    push_toml_bool(&mut toml, "hint_waiting_for_completion", true)?;
+    push_toml_bool(
+        &mut toml,
+        "hint_waiting_for_completion",
+        wait_for_completion,
+    )?;
     push_toml_int(&mut toml, "priority", GPU_PRIORITY_LOW)?;
     if let Some(cache) = cache {
         push_toml_string(&mut toml, "serialization_dir", &cache.dir)?;
@@ -289,12 +299,13 @@ fn build_session(request: &SessionBuildRequest<'_, LiteRtProvider>) -> MlResult<
     {
         return chunks::build(request, plan);
     }
-    let (compiled, inputs, outputs) = compile(request)?;
+    let (compiled, inputs, outputs) = compile(request, true)?;
     LiteRtSession::from_compiled(compiled, inputs, outputs)
 }
 
 fn compile(
     request: &SessionBuildRequest<'_, LiteRtProvider>,
+    wait_for_completion: bool,
 ) -> MlResult<(CompiledModel, Vec<TensorSpec>, Vec<TensorSpec>)> {
     let env = shared_environment().map_err(|error| map_build_error(request.model_path, error))?;
     let library = LiteRtLibrary::load_default().map_err(|e| MlError::Runtime(e.to_string()))?;
@@ -328,8 +339,8 @@ fn compile(
                 .map(|options| options.precision)
                 .unwrap_or_default();
             let cache = gpu_program_cache(request.model_path, precision);
-            let gpu_toml =
-                build_gpu_options_toml(precision, cache.as_ref()).map_err(MlError::Runtime)?;
+            let gpu_toml = build_gpu_options_toml(precision, cache.as_ref(), wait_for_completion)
+                .map_err(MlError::Runtime)?;
             options
                 .add_opaque_toml("gpu_options", &gpu_toml)
                 .map_err(|e| MlError::Runtime(e.to_string()))?;
@@ -1017,15 +1028,19 @@ mod tests {
             "kernel_mode = \"delegate\"\nnum_threads = 2\n"
         );
         assert_eq!(
-            build_gpu_options_toml(GpuPrecision::Fp16, None).unwrap(),
+            build_gpu_options_toml(GpuPrecision::Fp16, None, true).unwrap(),
             "backend = 0\nprecision = 1\nhint_waiting_for_completion = true\npriority = 1\n"
+        );
+        assert_eq!(
+            build_gpu_options_toml(GpuPrecision::Fp16, None, false).unwrap(),
+            "backend = 0\nprecision = 1\nhint_waiting_for_completion = false\npriority = 1\n"
         );
         let cache = GpuProgramCache {
             dir: "/cache/litert".to_string(),
             key: "detector-fp32".to_string(),
         };
         assert_eq!(
-            build_gpu_options_toml(GpuPrecision::Fp32, Some(&cache)).unwrap(),
+            build_gpu_options_toml(GpuPrecision::Fp32, Some(&cache), true).unwrap(),
             "backend = 0\nprecision = 2\nhint_waiting_for_completion = true\npriority = 1\n\
              serialization_dir = \"/cache/litert\"\nmodel_cache_key = \"detector-fp32\"\n\
              serialize_program_cache = true\n"

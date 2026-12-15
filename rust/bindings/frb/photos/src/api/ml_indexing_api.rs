@@ -181,6 +181,11 @@ pub fn set_ml_execution_config(enable_webgpu: bool) {
     indexing::set_ml_execution_config(enable_webgpu);
 }
 
+#[frb(sync)]
+pub fn set_lite_rt_interacting(interacting: bool) {
+    indexing::set_litert_interacting(interacting);
+}
+
 pub async fn init_ml_runtime(
     assets_dir: String,
     run_faces: bool,
