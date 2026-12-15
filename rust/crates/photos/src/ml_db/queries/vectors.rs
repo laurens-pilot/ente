@@ -5,13 +5,19 @@ use crate::ml_db::vector_encoding::{
     VectorPrecision, clip_has_precision, decode_clip_vector, decode_vector, encode_clip_vector,
     encode_vector, has_precision,
 };
-use crate::ml_db::{Error, MlDb, Result};
+use crate::ml_db::{MlDb, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VectorTable {
     Faces,
     Clip,
     ClusterSummary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Vacuum {
+    Done,
+    CheckpointBlocked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,29 +108,29 @@ impl MlDb {
         })
     }
 
-    pub(crate) fn vacuum(&self) -> Result<()> {
+    pub(crate) fn vacuum(&self) -> Result<Vacuum> {
         let checkpoint_blocked = self.db.write(|connection| {
             connection.execute_batch("VACUUM")?;
             connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
                 Ok(row.get::<_, i64>(0)? != 0)
             })
         })?;
-        if checkpoint_blocked {
-            return Err(Error::Invalid(
-                "a reader blocked the WAL checkpoint after VACUUM".into(),
-            ));
-        }
-        Ok(())
+        Ok(if checkpoint_blocked {
+            Vacuum::CheckpointBlocked
+        } else {
+            Vacuum::Done
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::Vacuum;
     use crate::db::Connection;
     use crate::ml_db::tests::open;
 
     #[test]
-    fn vacuum_fails_while_a_reader_blocks_the_checkpoint() {
+    fn vacuum_reports_a_reader_blocking_the_checkpoint() {
         let (directory, db) = open();
         db.db
             .write(|connection| connection.pragma_update("busy_timeout", 0))
@@ -134,9 +140,9 @@ mod tests {
             .execute_batch("BEGIN; SELECT count(*) FROM faces;")
             .unwrap();
 
-        assert!(db.vacuum().is_err());
+        assert_eq!(db.vacuum().unwrap(), Vacuum::CheckpointBlocked);
 
         reader.execute_batch("COMMIT;").unwrap();
-        db.vacuum().unwrap();
+        assert_eq!(db.vacuum().unwrap(), Vacuum::Done);
     }
 }

@@ -420,7 +420,6 @@ class MLService {
     int? maxFilesToIndex,
     MlRunControl? control,
     Duration? lockWait,
-    bool compactVectors = false,
   }) async {
     final runControl = control ?? MlRunControl();
     final forced = force || _pendingForcedRun;
@@ -483,7 +482,6 @@ class MLService {
             allowImageIndexing: allowImageIndexing,
             maxFilesToIndex: maxFilesToIndex,
             control: runControl,
-            compactVectors: compactVectors,
           );
         },
         lockWait: lockWait,
@@ -552,7 +550,6 @@ class MLService {
     required bool allowImageIndexing,
     required int? maxFilesToIndex,
     required MlRunControl control,
-    required bool compactVectors,
   }) async {
     assert(MlProcessLock.instance.isBusy, "ml funnel must be held");
     _facesClusteredByLastRun = false;
@@ -648,9 +645,7 @@ class MLService {
         _logRunStopped(control, "after rewriting vectors");
         return MlRunDisposition.stopped;
       }
-      if (compactVectors) {
-        await _compactVectors(mlDataDB);
-      }
+      await _compactVectors(mlDataDB);
       return MlRunDisposition.completed;
     } finally {
       _logger.info("ML finished running");

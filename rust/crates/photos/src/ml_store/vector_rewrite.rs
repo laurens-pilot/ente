@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{MlStore, Result};
-use crate::ml_db::{self, VectorPrecision, VectorTable};
+use crate::ml_db::{self, Vacuum, VectorPrecision, VectorTable};
 
 const PROGRESS_KEY: &str = "vectors.rewrite";
 const REWRITTEN_KEY: &str = "vectors.rewritten";
@@ -98,7 +98,7 @@ impl MlStore {
     fn compact_rewritten_vectors_at(
         &self,
         now: SystemTime,
-        vacuum: impl FnOnce() -> ml_db::Result<()>,
+        vacuum: impl FnOnce() -> ml_db::Result<Vacuum>,
     ) -> Result<bool> {
         let failed_at = match self.vector_storage()? {
             VectorStorage::Rewriting | VectorStorage::Compacted => return Ok(false),
@@ -112,9 +112,13 @@ impl MlStore {
         {
             return Ok(false);
         }
-        if let Err(error) = vacuum() {
-            self.db.set_meta(COMPACTION_FAILED_KEY, &now.to_string())?;
-            return Err(error.into());
+        match vacuum() {
+            Ok(Vacuum::Done) => {}
+            Ok(Vacuum::CheckpointBlocked) => return Ok(false),
+            Err(error) => {
+                self.db.set_meta(COMPACTION_FAILED_KEY, &now.to_string())?;
+                return Err(error.into());
+            }
         }
         self.db.delete_meta(COMPACTION_FAILED_KEY)?;
         self.db
@@ -174,7 +178,8 @@ mod tests {
     use crate::db::Connection;
     use crate::ml_db::vector_encoding::{decode_clip_vector, decode_vector, encode_evector};
     use crate::ml_db::{
-        CLIP_EMBEDDING_DIMENSIONS, ClipEmbedding, FACE_EMBEDDING_DIMENSIONS, VectorPrecision,
+        CLIP_EMBEDDING_DIMENSIONS, ClipEmbedding, FACE_EMBEDDING_DIMENSIONS, Vacuum,
+        VectorPrecision,
     };
     use crate::ml_store::MlStore;
     use crate::ml_store::tests::{DB_FILE, assign, face};
@@ -444,7 +449,7 @@ mod tests {
         let waited = store
             .compact_rewritten_vectors_at(failed_at + 6 * day, || {
                 attempted.set(true);
-                Ok(())
+                Ok(Vacuum::Done)
             })
             .unwrap();
         assert!(!waited);
@@ -458,6 +463,29 @@ mod tests {
         assert_eq!(store.db().get_meta(COMPACTION_FAILED_KEY).unwrap(), None);
         assert_eq!(store.vector_storage().unwrap(), VectorStorage::Compacted);
         assert!(!store.compact_rewritten_vectors().unwrap());
+    }
+
+    #[test]
+    fn a_blocked_checkpoint_is_retried_on_the_next_compaction() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(DB_FILE);
+        drop(store(&directory, VectorPrecision::Int8));
+        seed_legacy_rows(&path);
+        let store = store(&directory, VectorPrecision::Int8);
+        rewrite_until_done(&store, 100);
+
+        let blocked = store
+            .compact_rewritten_vectors_at(UNIX_EPOCH, || Ok(Vacuum::CheckpointBlocked))
+            .unwrap();
+        assert!(!blocked);
+        assert_eq!(store.db().get_meta(COMPACTION_FAILED_KEY).unwrap(), None);
+        assert_eq!(
+            store.vector_storage().unwrap(),
+            VectorStorage::AwaitingCompaction
+        );
+
+        assert!(store.compact_rewritten_vectors().unwrap());
+        assert_eq!(store.vector_storage().unwrap(), VectorStorage::Compacted);
     }
 
     #[test]
