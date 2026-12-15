@@ -164,8 +164,8 @@ mod tests {
     use crate::memories::specials::tests::{Clip, NOW};
     use crate::memories::tests::{located_file, micros, period};
     use crate::memories::{
-        MemoriesRequest, Memory, MemoryFile, MemoryKind, MlInputs, ShownSpecial, SpecialFormat,
-        ThenAndNow, compute_smart_memories,
+        FaceWeights, MemoriesRequest, Memory, MemoryFile, MemoryKind, MlInputs, ShownSpecial,
+        SpecialFormat, ThenAndNow, compute_smart_memories,
     };
 
     const BEACH: (f64, f64) = (52.3713, 4.5331);
@@ -174,7 +174,7 @@ mod tests {
     struct Library {
         files: Vec<MemoryFile>,
         clip: Clip,
-        face_weights: HashMap<i64, u32>,
+        face_weights: HashMap<i64, FaceWeights>,
     }
 
     impl Library {
@@ -194,7 +194,13 @@ mod tests {
 
         fn with_faces(mut self, weight: u32) -> Self {
             let id = self.files.last().unwrap().id;
-            self.face_weights.insert(id, weight);
+            self.face_weights.insert(
+                id,
+                FaceWeights {
+                    total: weight,
+                    ..FaceWeights::default()
+                },
+            );
             self
         }
 
@@ -337,14 +343,15 @@ mod tests {
 
     #[test]
     fn each_spot_offers_its_best_pair_and_longer_gaps_and_faces_break_ties() {
-        let mut library = Library::new()
+        let library = Library::new()
             .photo(1, "2016-07-14T15:00:00", BEACH, 0.0)
             .photo(2, "2019-07-14T15:00:00", BEACH, 0.0)
             .photo(3, "2025-08-02T11:00:00", BEACH, 20.0)
             .photo(10, "2019-05-01T10:00:00", PARK, 0.0)
             .photo(11, "2019-05-01T11:00:00", PARK, 0.0)
-            .photo(12, "2022-05-01T10:00:00", PARK, 20.0);
-        library.face_weights = HashMap::from([(11, 1), (12, 10)]);
+            .with_faces(1)
+            .photo(12, "2022-05-01T10:00:00", PARK, 20.0)
+            .with_faces(10);
 
         assert_eq!(library.pairs(), [[1, 3], [11, 12]]);
     }

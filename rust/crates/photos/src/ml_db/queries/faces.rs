@@ -335,14 +335,20 @@ impl MlDb {
         Ok(usable)
     }
 
-    pub(crate) fn for_each_face_id_and_score(
+    pub(crate) fn for_each_face_quality(
         &self,
-        mut visit: impl FnMut(i64, String, f64),
+        mut visit: impl FnMut(i64, String, f64, bool),
     ) -> Result<()> {
-        self.read_each("SELECT file_id, face_id, score FROM faces", (), |row| {
-            visit(row.get(0)?, row.get(1)?, row.get(2)?);
-            Ok(())
-        })
+        self.read_each(
+            "SELECT file_id, face_id, score, blur FROM faces",
+            (),
+            |row| {
+                let score = row.get(2)?;
+                let low_quality = is_low_quality_face(score, row.get(3)?);
+                visit(row.get(0)?, row.get(1)?, score, low_quality);
+                Ok(())
+            },
+        )
     }
 
     pub(crate) fn for_each_face_without_embedding(
@@ -663,13 +669,16 @@ impl MlDb {
     }
 }
 
+fn is_low_quality_face(face_score: f64, blur_value: f64) -> bool {
+    face_score < MINIMUM_QUALITY_FACE_SCORE || blur_value < LAPLACIAN_SOFT_THRESHOLD
+}
+
 pub(super) fn is_bad_face_for_clustering(
     face_score: f64,
     blur_value: f64,
     is_sideways: bool,
 ) -> bool {
-    face_score < MINIMUM_QUALITY_FACE_SCORE
-        || blur_value < LAPLACIAN_SOFT_THRESHOLD
+    is_low_quality_face(face_score, blur_value)
         || (blur_value < LAPLACIAN_VERY_SOFT_THRESHOLD && face_score < MEDIUM_QUALITY_FACE_SCORE)
         || is_sideways
 }

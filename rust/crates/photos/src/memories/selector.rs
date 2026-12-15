@@ -15,6 +15,13 @@ const TOP_SCORES_PERCENT: usize = 30;
 const BURST_WINDOW: u64 = MICROS_PER_MINUTE as u64;
 const NEAR_DUPLICATE_SIMILARITY: f32 = 0.80;
 const FACE_WEIGHT_SCORE: f64 = 1000.0;
+const NEAR_TIE_POINTS: f64 = 5.0;
+
+#[derive(Clone, Copy)]
+enum Ranking {
+    General,
+    FacesFirst,
+}
 
 pub(super) struct Selector<'s> {
     signals: Option<&'s dyn PhotoSignals>,
@@ -64,19 +71,36 @@ impl<'s> Selector<'s> {
         } else {
             time_buckets(&photos, size)
         };
-        self.rank_groups(&mut groups);
+        self.rank_groups(&mut groups, Ranking::General);
         self.pick(groups, size)
     }
 
     pub(super) fn best_over_time<'p>(
         &mut self,
+        photos: Vec<&'p Photo>,
+        size: usize,
+    ) -> Result<Vec<&'p Photo>> {
+        self.over_time(photos, size, Ranking::General)
+    }
+
+    pub(super) fn faces_first_over_time<'p>(
+        &mut self,
+        photos: Vec<&'p Photo>,
+        size: usize,
+    ) -> Result<Vec<&'p Photo>> {
+        self.over_time(photos, size, Ranking::FacesFirst)
+    }
+
+    fn over_time<'p>(
+        &mut self,
         mut photos: Vec<&'p Photo>,
         size: usize,
+        ranking: Ranking,
     ) -> Result<Vec<&'p Photo>> {
         sort_chronologically(&mut photos);
         let size = self.limit(size);
         let mut groups = time_buckets(&photos, size);
-        self.rank_groups(&mut groups);
+        self.rank_groups(&mut groups, ranking);
         self.pick(groups, size)
     }
 
@@ -129,22 +153,31 @@ impl<'s> Selector<'s> {
             let share = remaining.div_ceil(year_count - index).max(1);
             remaining = remaining.saturating_sub(share.min(year.len()));
             let mut buckets = time_buckets(year, share);
-            self.rank_groups(&mut buckets);
+            self.rank_groups(&mut buckets, Ranking::General);
             *year = round_robin(&buckets).collect();
         }
         self.pick(years, size)
     }
 
-    fn rank_groups(&mut self, groups: &mut [Vec<&Photo>]) {
+    fn rank_groups(&mut self, groups: &mut [Vec<&Photo>], ranking: Ranking) {
+        let margin = match ranking {
+            Ranking::General => NEAR_TIE_POINTS,
+            Ranking::FacesFirst => 0.0,
+        };
         for group in groups {
             if group.len() < 2 {
                 continue;
             }
             if let Some(signals) = self.signals {
-                let mut ranked = scored(group, signals);
+                let mut ranked = scored(group, signals, ranking);
                 sort_by_score(&mut ranked);
-                for tied in ranked.chunk_by_mut(|a, b| a.score == b.score) {
-                    self.rng.shuffle(tied);
+                let mut remaining = ranked.as_mut_slice();
+                while let Some(best) = remaining.first() {
+                    let min_score = best.score - margin;
+                    let count = 1 + remaining[1..].partition_point(|c| c.score >= min_score);
+                    let (band, rest) = remaining.split_at_mut(count);
+                    self.rng.shuffle(band);
+                    remaining = rest;
                 }
                 *group = ranked
                     .into_iter()
@@ -246,7 +279,7 @@ fn fill_distinct<'p>(
 }
 
 pub(super) fn best_first<'p>(photos: &[&'p Photo], signals: &dyn PhotoSignals) -> Vec<&'p Photo> {
-    let mut candidates = scored(photos, signals);
+    let mut candidates = scored(photos, signals, Ranking::FacesFirst);
     sort_by_score(&mut candidates);
     candidates
         .into_iter()
@@ -254,13 +287,22 @@ pub(super) fn best_first<'p>(photos: &[&'p Photo], signals: &dyn PhotoSignals) -
         .collect()
 }
 
-fn scored<'p>(photos: &[&'p Photo], signals: &dyn PhotoSignals) -> Vec<Candidate<'p>> {
+fn scored<'p>(
+    photos: &[&'p Photo],
+    signals: &dyn PhotoSignals,
+    ranking: Ranking,
+) -> Vec<Candidate<'p>> {
     photos
         .iter()
         .map(|&photo| Candidate {
             photo,
-            score: f64::from(signals.face_weight(photo.id)) * FACE_WEIGHT_SCORE
-                + signals.nostalgia(photo.id).map_or(0.0, f64::from),
+            score: match ranking {
+                Ranking::General => f64::from(signals.selection_score(photo.id)),
+                Ranking::FacesFirst => {
+                    f64::from(signals.face_weight(photo.id)) * FACE_WEIGHT_SCORE
+                        + signals.nostalgia(photo.id).map_or(0.0, f64::from)
+                }
+            },
         })
         .collect()
 }
@@ -392,12 +434,17 @@ mod tests {
 
     #[derive(Default)]
     struct Signals {
+        scores: HashMap<i64, f32>,
         face_weights: HashMap<i64, u32>,
         nostalgia: HashMap<i64, f32>,
         near_duplicates: HashSet<(i64, i64)>,
     }
 
     impl PhotoSignals for Signals {
+        fn selection_score(&self, file_id: i64) -> f32 {
+            self.scores.get(&file_id).copied().unwrap_or(50.0)
+        }
+
         fn face_weight(&self, file_id: i64) -> u32 {
             self.face_weights.get(&file_id).copied().unwrap_or(0)
         }
@@ -428,15 +475,17 @@ mod tests {
     }
 
     #[test]
-    fn single_year_picks_rank_faces_then_nostalgia_and_keep_distinct_closeups() {
+    fn single_year_picks_use_the_combined_score_and_keep_distinct_closeups() {
         let mut files = daily(1, "2024-01-01T12:00:00", 15);
         files[12].creation_time = micros("2024-01-12T12:05:00");
         files[12].local_time = files[12].creation_time;
         let photos = prepare(&files);
         let signals = Signals {
-            face_weights: HashMap::from([(3, 10)]),
-            nostalgia: (1..=15).map(|id| (id, id as f32 / 100.0)).collect(),
+            scores: (1..=15)
+                .map(|id| (id, if id == 3 { 46.0 } else { id as f32 * 7.0 }))
+                .collect(),
             near_duplicates: HashSet::from([(14, 15)]),
+            ..Signals::default()
         };
 
         let selected = Selector::new(Some(&signals), 0)
@@ -485,7 +534,7 @@ mod tests {
         files.extend(daily(4, "2024-01-01T12:00:00", 3));
         let photos = prepare(&files);
         let signals = Signals {
-            face_weights: HashMap::from([(4, 10), (1, 10), (2, 5), (5, 5)]),
+            scores: HashMap::from([(4, 75.0), (1, 75.0), (2, 60.0), (5, 60.0)]),
             near_duplicates: HashSet::from([(1, 4)]),
             ..Signals::default()
         };
@@ -517,9 +566,20 @@ mod tests {
     fn picks_over_time_take_the_best_photo_per_period_unless_it_repeats_an_earlier_pick() {
         let photos = prepare(&daily(1, "2024-01-01T12:00:00", 30));
         let signals = Signals {
-            face_weights: HashMap::from([(5, 10)]),
-            nostalgia: (1..=30).map(|id| (id, id as f32 / 100.0)).collect(),
+            scores: (1..=30)
+                .map(|id| {
+                    (
+                        id,
+                        if id == 5 {
+                            35.0
+                        } else {
+                            ((id - 1) % 3) as f32 * 10.0
+                        },
+                    )
+                })
+                .collect(),
             near_duplicates: HashSet::from([(5, 9)]),
+            ..Signals::default()
         };
 
         let selected = Selector::new(Some(&signals), 0)
@@ -530,10 +590,28 @@ mod tests {
     }
 
     #[test]
+    fn near_ties_vary_within_five_points_of_the_best_without_chaining() {
+        let photos = prepare(&daily(1, "2024-01-01T12:00:00", 3));
+        let signals = Signals {
+            scores: HashMap::from([(1, 100.0), (2, 95.0), (3, 90.0)]),
+            ..Signals::default()
+        };
+        let winners: HashSet<_> = (0..64)
+            .map(|seed| {
+                Selector::new(Some(&signals), seed)
+                    .best(photos.iter().collect(), Some(1))
+                    .unwrap()[0]
+                    .id
+            })
+            .collect();
+        assert_eq!(winners, HashSet::from([1, 2]));
+    }
+
+    #[test]
     fn equally_ranked_time_picks_vary_without_displacing_a_clear_winner() {
         let photos = prepare(&daily(1, "2024-01-01T12:00:00", 40));
         let signals = Signals {
-            face_weights: HashMap::from([(3, 1)]),
+            scores: HashMap::from([(3, 75.0)]),
             ..Signals::default()
         };
         let pick = |seed| {
@@ -560,7 +638,7 @@ mod tests {
         let mut selector = Selector::new(Some(&signals), 0).with_item_limit(Some(3));
 
         let selected = selector
-            .best_over_time(photos.iter().collect(), 100)
+            .faces_first_over_time(photos.iter().collect(), 100)
             .unwrap();
 
         assert_eq!(ids(&selected), [1, 4, 5]);
@@ -696,6 +774,7 @@ mod tests {
         let photos = prepare(&daily(1, "2024-01-01T12:00:00", 3));
         let signals = Signals {
             near_duplicates: HashSet::from([(1, 2), (1, 3), (2, 3)]),
+            scores: HashMap::from([(2, 100.0)]),
             nostalgia: HashMap::from([(2, 1.0)]),
             ..Signals::default()
         };

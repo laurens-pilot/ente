@@ -26,9 +26,9 @@ use std::time::Instant;
 
 pub use calendar::LocalDate;
 pub use input::{
-    CachedTrip, CityLookup, ClipVectors, MemoriesRequest, MemoryFile, MemoryPerson, MlInputs,
-    PeopleInputs, Period, ShownClipMemory, ShownPerson, ShownSpecial, ShownTrip, TripDetection,
-    UnnamedCluster,
+    CachedTrip, CityLookup, ClipVectors, FaceWeights, MemoriesRequest, MemoryFile, MemoryPerson,
+    MlInputs, PeopleInputs, Period, ShownClipMemory, ShownPerson, ShownSpecial, ShownTrip,
+    TripDetection, UnnamedCluster,
 };
 pub use output::{
     BaseLocation, BaseMemory, Birthday, ClipMemoryType, Memory, MemoryBoundary, MemoryKind, OneDay,
@@ -259,8 +259,8 @@ mod tests {
 
     use super::text_embeddings::SCREENSHOT;
     use super::{
-        ClipVectors, MemoriesRequest, Memory, MemoryFile, MemoryKind, MlInputs, PeopleInputs,
-        Period, TimeMemory, compute_simple_memories, compute_smart_memories,
+        ClipVectors, FaceWeights, MemoriesRequest, Memory, MemoryFile, MemoryKind, MlInputs,
+        PeopleInputs, Period, TimeMemory, compute_simple_memories, compute_smart_memories,
     };
     use crate::ml_store::Result;
 
@@ -524,7 +524,7 @@ mod tests {
             files,
             ..MemoriesRequest::default()
         };
-        let ml = with_face_weights((1..=40).map(|id| (id, id as u32)));
+        let ml = with_familiar_faces((2..=40).step_by(2));
 
         let result =
             compute_smart_memories(&request, &[period("2026-10-30T09:00:00")], Some(&ml), None)
@@ -535,13 +535,15 @@ mod tests {
         assert_eq!(memory.file_ids, (2..=40).step_by(2).collect::<Vec<_>>());
     }
 
-    pub(super) fn with_face_weights(
-        weights: impl IntoIterator<Item = (i64, u32)>,
-    ) -> MlInputs<'static> {
+    pub(super) fn with_familiar_faces(ids: impl IntoIterator<Item = i64>) -> MlInputs<'static> {
         static EMPTY: Screenshots = Screenshots(Vec::new());
+        let familiar = FaceWeights {
+            total: 10,
+            best_bonus: 25.0,
+        };
         MlInputs {
             clip: &EMPTY,
-            face_weights: weights.into_iter().collect(),
+            face_weights: ids.into_iter().map(|id| (id, familiar)).collect(),
             people: PeopleInputs::default(),
         }
     }
