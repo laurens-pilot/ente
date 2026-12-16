@@ -124,10 +124,13 @@ weight dequantization next to its consumer. It balances estimated work while
 minimizing the intermediate tensors carried across boundaries. It checks
 a seeded input for exact CPU output equality against the complete graph.
 
-Each compressed JSON file lists the SHA-256 digest of each stage and the
-steps to reconstruct it. Each step writes a FlatBuffer header fragment and
-copies a byte range from the original model at the given offset and length.
-The plans contain no model weights. Android reconstructs missing stages
-under `litert-gpu-cache/chunks` and checks each file before use. This cache
-uses about 100 MB of additional local storage. The ordinary GPU admission
-checks run on the complete chain, using the original model's golden data.
+Each compressed plan contains the stage FlatBuffer headers, offsets to
+weights in the original model, and SHA-256 digests for verification and
+GPU program cache keys. Android maps the verified model file once and
+shares its weight pages across all stages. Only the headers use separate
+memory. The ordinary GPU admission checks run on the complete chain using
+the original model's golden data.
+
+The loader writes no stage models to disk. LiteRT caches compiled GPU
+programs separately. On upgrade, Photos removes the old stage files and
+the obsolete whole-model GPU programs for the detector and image encoder.
