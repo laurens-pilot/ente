@@ -20,18 +20,10 @@ class FaceEmbeddingModel:
         if aligned_faces.size == 0:
             return (), {"face_embedding_inference": 0.0, "face_embedding": 0.0}
 
+        faces = np.asarray(aligned_faces, dtype=np.float32)
         inference_start = perf_counter()
-        outputs = self._session.run(
-            None,
-            {self._input_name: np.asarray(aligned_faces, dtype=np.float32)},
-        )
+        embeddings = self._run(faces) + self._run(np.ascontiguousarray(faces[:, :, ::-1, :]))
         inference_ms = (perf_counter() - inference_start) * 1000.0
-
-        embeddings = np.asarray(outputs[0], dtype=np.float32)
-        if embeddings.ndim != 2 or embeddings.shape[1] != FACE_EMBEDDING_SIZE:
-            raise ValueError(
-                f"Unexpected face embedding output shape {embeddings.shape}; expected [N, {FACE_EMBEDDING_SIZE}]"
-            )
 
         normalized = l2_normalize_rows(embeddings)
         return (
@@ -41,3 +33,12 @@ class FaceEmbeddingModel:
                 "face_embedding": inference_ms,
             },
         )
+
+    def _run(self, faces: np.ndarray) -> np.ndarray:
+        outputs = self._session.run(None, {self._input_name: faces})
+        embeddings = np.asarray(outputs[0], dtype=np.float32)
+        if embeddings.ndim != 2 or embeddings.shape[1] != FACE_EMBEDDING_SIZE:
+            raise ValueError(
+                f"Unexpected face embedding output shape {embeddings.shape}; expected [N, {FACE_EMBEDDING_SIZE}]"
+            )
+        return embeddings
