@@ -129,10 +129,9 @@ pub fn plan_removal(groups: &[Vec<Duplicate>]) -> RemovalPlan {
             })
             .or_else(|| {
                 items.iter().find(|item| {
-                    item.edited_name.as_ref().map_or_else(
-                        || item.edited_time.is_some_and(|time| time != 0),
-                        |name| !name.is_empty(),
-                    )
+                    item.edited_name
+                        .as_ref()
+                        .map_or_else(|| item.edited_time.is_some(), |name| !name.is_empty())
                 })
             })
             .unwrap_or(&items[0]);
