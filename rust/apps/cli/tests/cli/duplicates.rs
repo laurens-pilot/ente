@@ -45,7 +45,12 @@ fn duplicates_list_and_preview_use_owned_visible_memberships_and_shared_retentio
         json!([
             first,
             fixture(20, &key, "two", json!({})),
-            fixture(21, &key, "two", json!({"editedTime":123})),
+            fixture(
+                21,
+                &key,
+                "two",
+                json!({"editedTime": 0, "dateTime": "1970-01-01T00:00:00"}),
+            ),
             foreign,
             unknown,
             unknown_copy,
@@ -116,14 +121,13 @@ fn duplicates_list_and_preview_use_owned_visible_memberships_and_shared_retentio
         preview,
         json!({"dryRun":true, "groupIds":["10"], "retainedIds":["11"], "trashIds":["10"], "reclaimableBytes":100})
     );
+    let epoch_edit = home.json(&["photos", "duplicates", "remove", "20", "--dry-run"]);
+    assert_eq!(
+        epoch_edit,
+        json!({"dryRun":true, "groupIds":["20"], "retainedIds":["21"], "trashIds":["20"], "reclaimableBytes":100})
+    );
     let all = home.json(&["photos", "duplicates", "remove", "--all", "--dry-run"]);
     assert_eq!(all["trashIds"].as_array().unwrap().len(), 3);
-    assert!(
-        all["retainedIds"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("21"))
-    );
     assert!(
         failure(&home.run(&["photos", "duplicates", "remove", "10", "99", "--yes"]))
             .contains("no duplicate group matches 99")
