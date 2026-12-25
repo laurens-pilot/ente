@@ -1,0 +1,1 @@
+- Fixed a freeze when unselecting photos that are no longer on the device.
