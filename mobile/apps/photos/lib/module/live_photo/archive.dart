@@ -1,10 +1,7 @@
 import "dart:io";
 
-import "package:archive/archive_io.dart";
-import "package:path/path.dart";
 import "package:photos/src/rust/api/live_photo_api.dart" as rust;
 import "package:photos/utils/device_storage_error.dart";
-import "package:worker_pool/worker_pool.dart";
 
 class LivePhotoArchivePart {
   const LivePhotoArchivePart({required this.fileName, required this.file});
@@ -18,27 +15,24 @@ typedef ExtractedLivePhotoArchive = ({
   LivePhotoArchivePart video,
 });
 
-Future<void> _computeLivePhotoArchive(Map<String, dynamic> args) async {
-  final String archivePath = args['archivePath'];
-  final String imagePath = args['imagePath'];
-  final String videoPath = args['videoPath'];
-  final encoder = ZipFileEncoder();
-  encoder.create(archivePath);
-  await encoder.addFile(File(imagePath), "image${extension(imagePath)}");
-  await encoder.addFile(File(videoPath), "video${extension(videoPath)}");
-  await encoder.close();
-}
-
 Future<void> createLivePhotoArchive({
   required String archivePath,
   required String imagePath,
   required String videoPath,
-}) {
-  return WorkerPool.shared.run(_computeLivePhotoArchive, {
-    'archivePath': archivePath,
-    'imagePath': imagePath,
-    'videoPath': videoPath,
-  }, name: 'zip');
+}) async {
+  try {
+    await rust.createLivePhotoArchive(
+      archivePath: archivePath,
+      imagePath: imagePath,
+      videoPath: videoPath,
+    );
+  } on rust.LivePhotoArchiveError_StorageFull {
+    throw const DeviceStorageFullException();
+  } on rust.LivePhotoArchiveError_Other catch (error) {
+    // Sync ignores file system errors: the foreground app can delete temporary
+    // files under a background upload.
+    throw FileSystemException(error.message, archivePath);
+  }
 }
 
 Future<ExtractedLivePhotoArchive> extractLivePhotoArchive({

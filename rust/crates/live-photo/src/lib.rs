@@ -59,9 +59,10 @@ pub enum Error {
 impl Error {
     pub fn is_storage_full(&self) -> bool {
         match self {
-            Self::Io(error) | Self::Zip(zip::result::ZipError::Io(error)) => {
-                error.kind() == std::io::ErrorKind::StorageFull
-            }
+            Self::Io(error) | Self::Zip(zip::result::ZipError::Io(error)) => matches!(
+                error.kind(),
+                std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
+            ),
             Self::Components | Self::ExpansionLimit | Self::Unsupported | Self::Zip(_) => false,
         }
     }
@@ -75,6 +76,38 @@ impl Error {
             ),
             Self::Zip(_) => true,
         }
+    }
+}
+
+// Entries are stored, not deflated: images and videos are already compressed.
+pub fn create_from_files(
+    archive_path: &Path,
+    image_path: &Path,
+    video_path: &Path,
+) -> Result<(), Error> {
+    let mut archive = zip::ZipWriter::new(File::create(archive_path)?);
+    for (component, path) in [
+        (Component::Image, image_path),
+        (Component::Video, video_path),
+    ] {
+        let mut file = File::open(path)?;
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .large_file(file.metadata()?.len() >= u64::from(u32::MAX));
+        archive.start_file(entry_name(component, path), options)?;
+        std::io::copy(&mut file, &mut archive)?;
+    }
+    archive.finish()?;
+    Ok(())
+}
+
+fn entry_name(component: Component, path: &Path) -> String {
+    let name = component.name();
+    match path.extension() {
+        Some(extension) if !extension.is_empty() => {
+            format!("{name}.{}", extension.to_string_lossy())
+        }
+        _ => name.to_owned(),
     }
 }
 
@@ -277,6 +310,63 @@ mod tests {
         field.extend_from_slice(&raw_name_crc);
         field.extend_from_slice(name.as_bytes());
         field
+    }
+
+    #[test]
+    fn creates_extractable_stored_archives() {
+        for (image, video, names) in [
+            ("IMG_1.HEIC", "IMG_1.MOV", ["image.HEIC", "video.MOV"]),
+            ("a.b.jpg", ".mov", ["image.jpg", "video"]),
+            ("photo", "clip.", ["image", "video"]),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let output = tempfile::tempdir().unwrap();
+            let archive_path = directory.path().join("live-photo.elp");
+            let image_path = directory.path().join(image);
+            let video_path = directory.path().join(video);
+            std::fs::write(&image_path, [7; 10_000]).unwrap();
+            std::fs::write(&video_path, b"video").unwrap();
+
+            create_from_files(&archive_path, &image_path, &video_path).unwrap();
+
+            let mut archive = zip::ZipArchive::new(File::open(&archive_path).unwrap()).unwrap();
+            assert_eq!(archive.len(), 2);
+            for (index, name) in names.into_iter().enumerate() {
+                let entry = archive.by_index(index).unwrap();
+                assert_eq!(entry.name().unwrap(), name);
+                assert_eq!(entry.compression(), zip::CompressionMethod::Stored);
+            }
+            let files = extract_to_directory(&archive_path, output.path()).unwrap();
+            assert_eq!(files.image.file_name, names[0]);
+            assert_eq!(files.video.file_name, names[1]);
+            assert_eq!(std::fs::read(files.image.path).unwrap(), [7; 10_000]);
+            assert_eq!(std::fs::read(files.video.path).unwrap(), b"video");
+        }
+    }
+
+    #[test]
+    fn create_reports_a_missing_component_as_io() {
+        let directory = tempfile::tempdir().unwrap();
+        let image_path = directory.path().join("image.jpg");
+        std::fs::write(&image_path, b"image").unwrap();
+        let result = create_from_files(
+            &directory.path().join("live-photo.elp"),
+            &image_path,
+            &directory.path().join("missing.mov"),
+        );
+        assert!(
+            matches!(result, Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn create_reports_full_storage() {
+        let directory = tempfile::tempdir().unwrap();
+        let image_path = directory.path().join("image.jpg");
+        std::fs::write(&image_path, b"image").unwrap();
+        let error = create_from_files(Path::new("/dev/full"), &image_path, &image_path);
+        assert!(error.unwrap_err().is_storage_full());
     }
 
     #[test]

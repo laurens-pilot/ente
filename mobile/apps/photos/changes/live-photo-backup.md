@@ -1,0 +1,1 @@
+- Reduced the processing and memory needed to back up Live Photos on iPhone and iPad.

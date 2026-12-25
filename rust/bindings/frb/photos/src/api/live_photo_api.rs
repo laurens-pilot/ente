@@ -36,6 +36,19 @@ impl From<live_photo::Error> for LivePhotoArchiveError {
     }
 }
 
+pub fn create_live_photo_archive(
+    archive_path: String,
+    image_path: String,
+    video_path: String,
+) -> Result<(), LivePhotoArchiveError> {
+    live_photo::create_from_files(
+        Path::new(&archive_path),
+        Path::new(&image_path),
+        Path::new(&video_path),
+    )?;
+    Ok(())
+}
+
 pub fn extract_live_photo_archive(
     archive_path: String,
     output_directory: String,
@@ -58,6 +71,27 @@ pub fn extract_live_photo_archive(
 mod tests {
     use super::*;
     use std::{fs::File, io::Write};
+
+    #[test]
+    fn creates_archive_from_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let path = |name: &str| directory.path().join(name).to_string_lossy().into_owned();
+        std::fs::write(path("IMG_1.HEIC"), b"image").unwrap();
+        std::fs::write(path("IMG_1.MOV"), b"video").unwrap();
+
+        create_live_photo_archive(path("live.elp"), path("IMG_1.HEIC"), path("IMG_1.MOV")).unwrap();
+
+        let files = extract_live_photo_archive(
+            path("live.elp"),
+            output.path().to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        assert_eq!(files.image.file_name, "image.HEIC");
+        assert_eq!(files.video.file_name, "video.MOV");
+        assert_eq!(std::fs::read(files.image.file_path).unwrap(), b"image");
+        assert_eq!(std::fs::read(files.video.file_path).unwrap(), b"video");
+    }
 
     #[test]
     fn extracts_archive_to_paths() {
@@ -85,12 +119,15 @@ mod tests {
 
     #[test]
     fn preserves_storage_full_errors() {
-        assert!(matches!(
-            LivePhotoArchiveError::from(live_photo::Error::Io(
-                std::io::ErrorKind::StorageFull.into()
-            )),
-            LivePhotoArchiveError::StorageFull { .. }
-        ));
+        for kind in [
+            std::io::ErrorKind::StorageFull,
+            std::io::ErrorKind::QuotaExceeded,
+        ] {
+            assert!(matches!(
+                LivePhotoArchiveError::from(live_photo::Error::Io(kind.into())),
+                LivePhotoArchiveError::StorageFull { .. }
+            ));
+        }
     }
 
     #[test]
