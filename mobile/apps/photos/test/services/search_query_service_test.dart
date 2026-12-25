@@ -81,6 +81,7 @@ void main() {
           #showIgnoredOnly: false,
           #includeEmptyPersons: false,
           #coverHeroTagPrefix: "people_search",
+          #nameFilter: isNotNull,
         });
       } else {
         expect(call.positionalArguments.last, "aLeX");
@@ -100,10 +101,10 @@ void main() {
     ]);
     final alex = _Result("Alex");
     final alexander = _Result("Alexander");
+    final nameFilter = source.nameFilter;
     source.generic[#getAllFace]!.single.complete([
-      alex,
-      _Result("Sam"),
-      alexander,
+      for (final person in [alex, _Result("Sam"), alexander])
+        if (nameFilter(person.name())) person,
     ]);
     await Future<void>.delayed(Duration.zero);
     expect(batches.last, [alex, alexander]);
@@ -114,6 +115,21 @@ void main() {
     await done.future;
     expect(batches, hasLength(12));
     expect(batches.expand((batch) => batch), [magic, alex, alexander]);
+  });
+
+  test("people match on any part of the name in any case", () {
+    for (final (query, matches, others) in [
+      ("aLeX", ["Alex", "ALEXANDER", "Malexa"], ["Sam", "Ale", "x"]),
+      ("É", ["Élodie", "élodie", "André"], ["Elodie", "Andre"]),
+      (" ", ["Anna Maria"], ["Anna"]),
+      ("(", ["(hidden)"], ["hidden"]),
+    ]) {
+      final source = _SearchService();
+      SearchQueryService(source).search(context, query);
+      expect(matches.where(source.nameFilter), matches);
+      // Clusters without a person have an empty name.
+      expect([...others, ""].where(source.nameFilter), isEmpty);
+    }
   });
 
   test("other providers stream while custom magic search waits", () async {
@@ -217,6 +233,12 @@ class _SearchService implements SearchService {
   final _complete = <VoidCallback>[];
 
   Iterable<Symbol> get providers => calls.map((call) => call.memberName);
+
+  bool Function(String) get nameFilter =>
+      calls
+              .singleWhere((call) => call.memberName == #getAllFace)
+              .namedArguments[#nameFilter]
+          as bool Function(String);
 
   @override
   dynamic noSuchMethod(Invocation invocation) {

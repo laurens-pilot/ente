@@ -1303,6 +1303,8 @@ class SearchService {
     return files;
   }
 
+  /// With [nameFilter], returns only the people whose name passes it. Clusters
+  /// without a name are left out and their faces are not read.
   Future<List<GenericSearchResult>> getAllFace(
     int? limit, {
     required int minClusterSize,
@@ -1310,11 +1312,12 @@ class SearchService {
     bool showIgnoredOnly = false,
     bool includeEmptyPersons = false,
     String coverHeroTagPrefix = "people_search",
+    bool Function(String name)? nameFilter,
   }) async {
     try {
       if (isLocalGalleryMode) {
         final effectiveMinClusterSize = minClusterSize > 1 ? 1 : minClusterSize;
-        if (showIgnoredOnly) {
+        if (showIgnoredOnly || nameFilter != null) {
           return [];
         }
         debugPrint("getting faces (localGallery)");
@@ -1405,12 +1408,31 @@ class SearchService {
         return facesResult;
       }
       debugPrint("getting faces");
-      final Map<int, Set<String>> fileIdToClusterID = await mlDataDB
-          .getFileIdToClusterIds();
-      final Map<String, PersonEntity> personIdToPerson = await PersonService
-          .instance
-          .getPersonsMap();
-      final clusterIDToPersonID = await mlDataDB.getClusterIDToPersonID();
+      final Map<int, Set<String>> fileIdToClusterID;
+      final Map<String, PersonEntity> personIdToPerson;
+      final Map<String, String> clusterIDToPersonID;
+      if (nameFilter == null) {
+        fileIdToClusterID = await mlDataDB.getFileIdToClusterIds();
+        personIdToPerson = await PersonService.instance.getPersonsMap();
+        clusterIDToPersonID = await mlDataDB.getClusterIDToPersonID();
+      } else {
+        personIdToPerson = {
+          for (final person in await PersonService.instance.getPersons())
+            if (person.data.isIgnored == showIgnoredOnly &&
+                nameFilter(person.data.name))
+              person.remoteID: person,
+        };
+        if (personIdToPerson.isEmpty) return [];
+        clusterIDToPersonID = await mlDataDB.getClusterIDToPersonID();
+        final clusterIDs = {
+          for (final entry in clusterIDToPersonID.entries)
+            if (personIdToPerson.containsKey(entry.value)) entry.key,
+        };
+        // SQLite accepts at most 32766 values in one query.
+        fileIdToClusterID = clusterIDs.length > 10000
+            ? await mlDataDB.getFileIdToClusterIds()
+            : await mlDataDB.getFileIdToClusterIDSetForCluster(clusterIDs);
+      }
 
       final List<GenericSearchResult> facesResult = [];
       final Map<String, List<EnteFile>> clusterIdToFiles = {};
@@ -1560,7 +1582,9 @@ class SearchService {
           ),
         );
 
-      if (!showIgnoredOnly) {
+      // With a name filter, clusters of people it left out can end up here too.
+      // Their mapping is valid and must stay.
+      if (!showIgnoredOnly && nameFilter == null) {
         for (final clusterId in sortedClusterIds) {
           final files = clusterIdToFiles[clusterId]!;
           final String clusterName = clusterId;
@@ -1634,6 +1658,7 @@ class SearchService {
             showIgnoredOnly: showIgnoredOnly,
             includeEmptyPersons: includeEmptyPersons,
             coverHeroTagPrefix: coverHeroTagPrefix,
+            nameFilter: nameFilter,
           );
         } else {
           return [];

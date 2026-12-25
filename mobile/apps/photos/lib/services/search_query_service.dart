@@ -67,16 +67,11 @@ class SearchQueryService {
       _searchService.getCaptionAndNameResults(query),
       _searchService.getFileExtensionResults(query),
       _searchService.getLocationResults(context, query),
-      _searchService
-          .getAllFace(null, minClusterSize: 10)
-          .then(
-            (results) => results
-                .where(
-                  (result) =>
-                      result.name().toLowerCase().contains(query.toLowerCase()),
-                )
-                .toList(),
-          ),
+      _searchService.getAllFace(
+        null,
+        minClusterSize: 10,
+        nameFilter: (name) => name.toLowerCase().contains(query.toLowerCase()),
+      ),
       _searchService.getCollectionSearchResults(query),
       deviceAlbumSearch?.call() ??
           _searchService.getDeviceCollectionSearchResults(query),
