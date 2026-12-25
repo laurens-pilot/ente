@@ -78,6 +78,10 @@ class SelectedFiles extends ChangeNotifier {
   bool isFileSelected(EnteFile file) {
     final selected = files;
     if (selected is _IndexedSelectionFiles) return selected.matches(file);
+    // Files without any ID are equal but do not match.
+    final exact = selected.lookup(file);
+    if (exact != null && _isMatch(file, exact)) return true;
+    // Another version of the file may be selected, such as from before upload.
     final EnteFile? alreadySelected = files.firstWhereOrNull(
       (element) => _isMatch(file, element),
     );

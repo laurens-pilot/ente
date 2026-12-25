@@ -1,0 +1,1 @@
+- Fixed stuttering when scrolling through a gallery with tens of thousands of photos selected.
