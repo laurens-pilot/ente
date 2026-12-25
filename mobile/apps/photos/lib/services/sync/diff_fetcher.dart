@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
+import 'package:dio/dio.dart';
 import 'package:ente_crypto/ente_crypto.dart';
 import 'package:ente_strings/ente_strings.dart';
+import 'package:http2/http2.dart' show TransportException;
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/core/configuration.dart';
@@ -111,12 +114,50 @@ class DiffFetcher {
     }
   }
 
-  Future<Diff> getEncryptedFilesDiff(int collectionID, int sinceTime) async {
+  /// Requests one diff page. Reads and writes no local state, so it can run
+  /// ahead of [getEncryptedFilesDiff]. Retries only if the connection fails.
+  Future<Map<String, dynamic>> fetchDiffPage(
+    int collectionID,
+    int sinceTime, {
+    int maxRetries = 2,
+    CancelToken? cancelToken,
+  }) async {
+    for (var retry = 0; ; retry++) {
+      try {
+        return await collectionsGateway.getDiff(
+          collectionID: collectionID,
+          sinceTime: sinceTime,
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        if (retry == maxRetries || !isConnectionFailure(e)) rethrow;
+        _logger.info("[Collection-$collectionID] retrying diff: ${e.type}");
+        await Future<void>.delayed(Duration(milliseconds: 500 << retry));
+      }
+    }
+  }
+
+  static bool isConnectionFailure(DioException e) => switch (e.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout ||
+    DioExceptionType.connectionError => true,
+    DioExceptionType.unknown =>
+      e.error is SocketException ||
+          e.error is HttpException ||
+          e.error is TransportException,
+    _ => false,
+  };
+
+  /// Uses [page] if it resolves to a response, or requests the page itself.
+  Future<Diff> getEncryptedFilesDiff(
+    int collectionID,
+    int sinceTime, {
+    Future<Map<String, dynamic>?>? page,
+  }) async {
     try {
-      final response = await collectionsGateway.getDiff(
-        collectionID: collectionID,
-        sinceTime: sinceTime,
-      );
+      final response =
+          await page ?? await fetchDiffPage(collectionID, sinceTime);
       int latestUpdatedAtTime = 0;
       final diff = response["diff"] as List;
       final bool hasMore = response["hasMore"] as bool;

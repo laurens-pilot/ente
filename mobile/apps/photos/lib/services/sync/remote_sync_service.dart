@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:logging/logging.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -50,7 +51,7 @@ class RemoteSyncService {
   final FileUploader _uploader = FileUploader.instance;
   final Configuration _config;
   final CollectionsService _collectionsService;
-  final DiffFetcher _diffFetcher = DiffFetcher();
+  final DiffFetcher _diffFetcher;
   final PhotoManagerPlugin _photoManagerPlugin = PhotoManagerPlugin();
   final LocalFileUpdateService _localFileUpdateService =
       LocalFileUpdateService.instance;
@@ -60,6 +61,10 @@ class RemoteSyncService {
   Completer<bool>? _existingSync;
   bool _isExistingSyncSilent = false;
   StreamSubscription<LocalPhotosUpdatedEvent>? _localPhotosUpdatedSubscription;
+
+  // Diff pages requested before their turn, by collection ID and since time.
+  final _pagesFetchedAhead =
+      <(int, int), (Future<Map<String, dynamic>>, CancelToken)>{};
 
   bool _hasCleanupStaleEntry = false;
 
@@ -76,22 +81,30 @@ class RemoteSyncService {
   static const kEditTimeFeatureReleaseTime = 1635460000000000;
 
   static const kMaximumPermissibleUploadsInThrottledMode = 4;
+
+  static const _updateFromRemote = "syncUpdateFromRemote";
+  static const _deleteFromRemote = "syncDeleteFromRemote";
+  static const _diffFetchWindow = 6;
+
   static final RemoteSyncService instance =
       RemoteSyncService._privateConstructor();
 
   RemoteSyncService._privateConstructor()
     : _db = FilesDB.instance,
       _config = Configuration.instance,
-      _collectionsService = CollectionsService.instance;
+      _collectionsService = CollectionsService.instance,
+      _diffFetcher = DiffFetcher();
 
   @visibleForTesting
   RemoteSyncService.forTesting({
     required FilesDB filesDB,
     required Configuration configuration,
     required CollectionsService collectionsService,
+    DiffFetcher? diffFetcher,
   }) : _db = filesDB,
        _config = configuration,
-       _collectionsService = collectionsService;
+       _collectionsService = collectionsService,
+       _diffFetcher = diffFetcher ?? DiffFetcher();
 
   void init(SharedPreferences preferences) {
     _prefs = preferences;
@@ -304,17 +317,81 @@ class RemoteSyncService {
   Future<void> _syncUpdatedCollections(
     final Map<int, int> idsToRemoteUpdationTimeMap,
   ) async {
-    for (final cid in idsToRemoteUpdationTimeMap.keys) {
-      await _syncCollectionDiff(
-        cid,
-        _collectionsService.getCollectionSyncTime(cid),
-      );
-      // Collection metadata can advance remote time without a file diff.
-      final remoteUpdateTime = idsToRemoteUpdationTimeMap[cid];
-      await _collectionsService.setCollectionSyncTime(cid, remoteUpdateTime);
+    final ids = idsToRemoteUpdationTimeMap.keys.toList();
+    final localChanges = Bus.instance.on<FilesUpdatedEvent>().listen((event) {
+      if (event.source != _updateFromRemote &&
+          event.source != _deleteFromRemote &&
+          event.updatedFiles.any((file) => file.uploadedFileID != null)) {
+        discardPagesFetchedAhead();
+      }
+    });
+    try {
+      for (final (index, cid) in ids.indexed) {
+        // Requests overlap, but pages are still applied one at a time in order.
+        // The first page is requested alone so that it arrives no later.
+        if (index > 0) {
+          ids.skip(index).take(_diffFetchWindow).forEach(_fetchPageAhead);
+        }
+        await _syncCollectionDiff(
+          cid,
+          _collectionsService.getCollectionSyncTime(cid),
+        );
+        // Collection metadata can advance remote time without a file diff.
+        final remoteUpdateTime = idsToRemoteUpdationTimeMap[cid];
+        await _collectionsService.setCollectionSyncTime(cid, remoteUpdateTime);
+      }
+    } finally {
+      discardPagesFetchedAhead();
+      localChanges.cancel().ignore();
     }
     _logger.info("All updated collections synced");
     Bus.instance.fire(DiffSyncCompleteEvent());
+  }
+
+  /// Must be called after changing uploaded files on the server outside a diff:
+  /// a page requested before the change would undo it locally.
+  void discardPagesFetchedAhead() {
+    for (final (_, cancelToken) in _pagesFetchedAhead.values) {
+      cancelToken.cancel();
+    }
+    _pagesFetchedAhead.clear();
+  }
+
+  void _fetchPageAhead(int collectionID) {
+    final sinceTime = _collectionsService.getCollectionSyncTime(collectionID);
+    _pagesFetchedAhead.putIfAbsent((collectionID, sinceTime), () {
+      // Dio keeps a response in memory for as long as its token, so do not
+      // share one token between pages.
+      final cancelToken = CancelToken();
+      final page = _diffFetcher.fetchDiffPage(
+        collectionID,
+        sinceTime,
+        maxRetries: 0,
+        cancelToken: cancelToken,
+      )..ignore();
+      return (page, cancelToken);
+    });
+  }
+
+  /// Returns null if the page must be requested now: it was not fetched ahead,
+  /// was discarded, or its connection failed.
+  Future<Map<String, dynamic>?> _takePageFetchedAhead(
+    int collectionID,
+    int sinceTime,
+  ) async {
+    final key = (collectionID, sinceTime);
+    final ahead = _pagesFetchedAhead[key];
+    if (ahead == null) return null;
+    try {
+      return await ahead.$1;
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) || DiffFetcher.isConnectionFailure(e)) {
+        return null;
+      }
+      rethrow;
+    } finally {
+      _pagesFetchedAhead.remove(key);
+    }
   }
 
   Future<void> _resetAllCollectionsSyncTime() async {
@@ -341,6 +418,7 @@ class RemoteSyncService {
     final diff = await _diffFetcher.getEncryptedFilesDiff(
       collectionID,
       sinceTime,
+      page: _takePageFetchedAhead(collectionID, sinceTime),
     );
     final existingUploadIDs = await _db.getExistingUploadIDs(collectionID, [
       for (final file in diff.updatedFiles) file.uploadedFileID!,
@@ -359,16 +437,13 @@ class RemoteSyncService {
         " from remote",
       );
       Bus.instance.fire(
-        LocalPhotosUpdatedEvent(
-          diff.updatedFiles,
-          source: "syncUpdateFromRemote",
-        ),
+        LocalPhotosUpdatedEvent(diff.updatedFiles, source: _updateFromRemote),
       );
       Bus.instance.fire(
         CollectionUpdatedEvent(
           collectionID,
           diff.updatedFiles,
-          "syncUpdateFromRemote",
+          _updateFromRemote,
         ),
       );
     }
@@ -388,10 +463,13 @@ class RemoteSyncService {
     _logger.info("[Collection-$collectionID] synced");
   }
 
-  Future<void> syncCollection(int collectionID) => _syncCollectionDiff(
-    collectionID,
-    _collectionsService.getCollectionSyncTime(collectionID),
-  );
+  Future<void> syncCollection(int collectionID) {
+    discardPagesFetchedAhead();
+    return _syncCollectionDiff(
+      collectionID,
+      _collectionsService.getCollectionSyncTime(collectionID),
+    );
+  }
 
   Future<void> joinAndSyncCollection(
     BuildContext context,
@@ -399,6 +477,7 @@ class RemoteSyncService {
   ) async {
     await _collectionsService.joinPublicCollection(context, collectionID);
     await _collectionsService.sync();
+    discardPagesFetchedAhead();
     await _syncCollectionDiff(collectionID, 0);
   }
 
@@ -416,7 +495,7 @@ class RemoteSyncService {
         CollectionUpdatedEvent(
           collectionID,
           collectionFiles,
-          "syncDeleteFromRemote",
+          _deleteFromRemote,
           type: EventType.deletedFromRemote,
         ),
       );
@@ -424,7 +503,7 @@ class RemoteSyncService {
         LocalPhotosUpdatedEvent(
           collectionFiles,
           type: EventType.deletedFromRemote,
-          source: "syncDeleteFromRemote",
+          source: _deleteFromRemote,
         ),
       );
     }

@@ -1264,6 +1264,7 @@ class CollectionsService {
   }
 
   Future<void> clearDeletedCollectionData(int collectionID) async {
+    RemoteSyncService.instance.discardPagesFetchedAhead();
     await _filesDB.deleteCollection(collectionID);
     await _cleanupSocialData(collectionID);
     await setCollectionSyncTime(collectionID, null);

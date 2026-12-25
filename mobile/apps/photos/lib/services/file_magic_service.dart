@@ -181,6 +181,7 @@ class FileMagicService {
           apply(update);
         }
         await _filesDB.insertMultiple(batch);
+        RemoteSyncService.instance.discardPagesFetchedAhead();
       }
     } on DioException catch (e) {
       conflict = e.response?.statusCode == 409;

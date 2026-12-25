@@ -71,10 +71,12 @@ class CollectionsGateway {
   Future<Map<String, dynamic>> getDiff({
     required int collectionID,
     required int sinceTime,
+    CancelToken? cancelToken,
   }) async {
     final response = await _enteDio.get(
       "/collections/v2/diff",
       queryParameters: {"collectionID": collectionID, "sinceTime": sinceTime},
+      cancelToken: cancelToken,
     );
     return response.data;
   }

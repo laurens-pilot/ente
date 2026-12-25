@@ -1,0 +1,1 @@
+- Syncing an account with many albums is faster.
