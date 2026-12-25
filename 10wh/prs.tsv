@@ -5,6 +5,7 @@ image-dimensions-header	[mob][photos] Read image dimensions from the header inst
 selection-lookup	[mob][photos] Look up selected files without scanning the selection
 album-filter-chips	[mob][photos] Read face clusters only for the files on the page
 search-people-lookup	[mob][photos] Read only the matching people's faces when searching
+similar-images-search	[mob][photos] Stop the similar images search once the rest is too far
 memory-lane-recompute	[mob][photos] Skip unchanged people when recalculating Memory Lane
 local-sync-id-lookup	[mob][photos] Look up only the files a local sync finds
 backup-status-order	[mob][photos] Refresh only the changed card in backup status
