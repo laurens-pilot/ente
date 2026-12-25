@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use super::helpers::{bind_placeholders, group_into, optional_parameter, pair};
 use crate::db::{self, Row, params_from_iter};
 
-use super::faces::{file_id_from_face_id, is_bad_face_for_clustering};
+use super::faces::{file_id_from_face_id, is_bad_face_for_clustering, try_file_id_from_face_id};
 use super::unique_in_order;
 use crate::ml_db::schema::{
     CREATE_CLUSTER_CENTROID_VECTOR_ID_MAPPING_TABLE, CREATE_CLUSTER_PERSON_TABLE,
@@ -12,7 +12,7 @@ use crate::ml_db::schema::{
     DELETE_CLUSTER_PERSON, DELETE_CLUSTER_SUMMARY, DELETE_FACE_CLUSTERS, DELETE_FACES,
     DELETE_NOT_PERSON_FEEDBACK, FC_CLUSTER_ID_INDEX,
 };
-use crate::ml_db::{MlDb, Result};
+use crate::ml_db::{Error, MlDb, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClusterSummary {
@@ -49,6 +49,8 @@ const UPSERT_CLUSTER_SUMMARY: &str = r#"
         avg = excluded.avg,
         count = excluded.count
 "#;
+// For more files than this, one scan of face_clusters beats an index search per file.
+const MAX_FILES_TO_SEARCH: usize = 5_000;
 
 impl MlDb {
     pub fn update_face_id_to_cluster_id(
@@ -193,6 +195,40 @@ impl MlDb {
     pub fn get_file_id_to_cluster_ids(&self) -> Result<HashMap<i64, HashSet<String>>> {
         self.read_all("SELECT cluster_id, face_id FROM face_clusters", (), pair)
             .and_then(file_id_to_cluster_ids)
+    }
+
+    // Reads the file ID from the face ID, not from the faces table: a synced
+    // person can have clusters for faces that are not indexed on this device yet.
+    pub fn get_file_id_to_cluster_ids_for_files(
+        &self,
+        file_ids: &[i64],
+    ) -> Result<HashMap<i64, HashSet<String>>> {
+        if file_ids.len() > MAX_FILES_TO_SEARCH {
+            let file_ids: HashSet<i64> = file_ids.iter().copied().collect();
+            let mut result: HashMap<i64, HashSet<String>> = HashMap::new();
+            self.for_each_cluster_face_id(|cluster_id, face_id| {
+                if let Some(file_id) = try_file_id_from_face_id(&face_id)
+                    && file_ids.contains(&file_id)
+                {
+                    result.entry(file_id).or_default().insert(cluster_id);
+                }
+            })?;
+            return Ok(result);
+        }
+        let file_ids = serde_json::to_string(file_ids)
+            .map_err(|error| Error::Invalid(format!("could not encode file IDs: {error}")))?;
+        self.read_all(
+            r#"
+            SELECT face_clusters.cluster_id, face_clusters.face_id
+            FROM json_each(?) AS requested
+            CROSS JOIN face_clusters
+                ON face_clusters.face_id >= requested.value || '_'
+                AND face_clusters.face_id < requested.value || '`'
+            "#,
+            [file_ids],
+            pair,
+        )
+        .and_then(file_id_to_cluster_ids)
     }
 
     pub fn force_update_cluster_ids(
@@ -500,7 +536,7 @@ pub(in crate::ml_db) mod tests {
     use std::collections::HashMap;
     use std::path::Path;
 
-    use super::{ClusterCentroidRow, ClusterSummary, MlDb};
+    use super::{ClusterCentroidRow, ClusterSummary, MAX_FILES_TO_SEARCH, MlDb};
     use crate::db::Connection;
     use crate::ml_db::queries::{faces, persons};
     use crate::ml_db::tests::{
@@ -678,6 +714,34 @@ pub(in crate::ml_db) mod tests {
             ])
         );
         assert!(db.get_face_ids_to_cluster_ids(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn file_clusters_for_requested_files() {
+        let (_directory, db) = seeded();
+        db.update_face_id_to_cluster_id(&map([
+            ("1_2", "c1"),
+            ("12_0", "c4"),
+            ("99_0", "c1"),
+            ("9223372036854775807_0", "c1"),
+        ]))
+        .unwrap();
+        assert!(db.get_faces_for_given_file_id(99).unwrap().is_empty());
+
+        let requested = [99, 1, 4, 1, i64::MAX, 50];
+        let expected = grouped_by_file([(1, &["c1", "c2"]), (99, &["c1"]), (i64::MAX, &["c1"])]);
+        assert_eq!(
+            db.get_file_id_to_cluster_ids_for_files(&requested).unwrap(),
+            expected
+        );
+        let without_faces = 1_000_000..1_000_000 + MAX_FILES_TO_SEARCH as i64;
+        let many: Vec<i64> = requested.into_iter().chain(without_faces).collect();
+        assert_eq!(
+            db.get_file_id_to_cluster_ids_for_files(&many).unwrap(),
+            expected
+        );
+        let none = db.get_file_id_to_cluster_ids_for_files(&[]).unwrap();
+        assert!(none.is_empty());
     }
 
     #[test]

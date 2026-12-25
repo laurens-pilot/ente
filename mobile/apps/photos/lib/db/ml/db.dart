@@ -312,6 +312,12 @@ class MLDataDB {
   Future<Map<int, Set<String>>> getFileIdToClusterIds() async =>
       (await store).getFileIdToClusterIds();
 
+  Future<Map<int, Set<String>>> getFileIdToClusterIdsForFiles(
+    List<int> fileIDs,
+  ) async => (await store).getFileIdToClusterIdsForFiles(
+    fileIds: Int64List.fromList(fileIDs),
+  );
+
   Future<void> forceUpdateClusterIds(
     Map<String, String> faceIDToClusterID,
   ) async =>

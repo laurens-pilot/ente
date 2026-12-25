@@ -1177,6 +1177,16 @@ impl MlStore {
         Ok(self.inner.db().get_file_id_to_cluster_ids()?)
     }
 
+    pub fn get_file_id_to_cluster_ids_for_files(
+        &self,
+        file_ids: Vec<i64>,
+    ) -> Result<HashMap<i64, HashSet<String>>, MlDbError> {
+        Ok(self
+            .inner
+            .db()
+            .get_file_id_to_cluster_ids_for_files(&file_ids)?)
+    }
+
     pub fn force_update_cluster_ids(
         &self,
         face_id_to_cluster_id: HashMap<String, String>,

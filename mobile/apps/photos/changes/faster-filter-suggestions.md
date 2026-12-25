@@ -1,0 +1,1 @@
+- Filter suggestions in albums, people and search results appear faster in large libraries.

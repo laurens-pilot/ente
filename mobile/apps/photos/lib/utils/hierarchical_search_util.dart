@@ -544,7 +544,10 @@ Future<List<FaceFilter>> curateFaceFilters(List<EnteFile> files) async {
     final mlDataDB = MLDataDB.instance;
     final faceFilters = <FaceFilter>[];
     final Map<int, Set<String>> fileIdToClusterID = await mlDataDB
-        .getFileIdToClusterIds();
+        .getFileIdToClusterIdsForFiles([
+          for (final file in files)
+            if (file.isUploaded) file.uploadedFileID!,
+        ]);
     final Map<String, PersonEntity> personIdToPerson = await PersonService
         .instance
         .getPersonsMap();
