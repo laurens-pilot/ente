@@ -7,6 +7,7 @@ album-filter-chips	[mob][photos] Read face clusters only for the files on the pa
 search-people-lookup	[mob][photos] Read only the matching people's faces when searching
 memory-lane-recompute	[mob][photos] Skip unchanged people when recalculating Memory Lane
 local-sync-id-lookup	[mob][photos] Look up only the files a local sync finds
+backup-status-order	[mob][photos] Refresh only the changed card in backup status
 similar-images-quadratic	[mob][photos] Remove quadratic loops from the similar images page
 first-sync-fetch-ahead	[mob][photos] Fetch album diffs ahead during remote sync
 live-photo-zip	[mob][photos] Create Live Photo archives in Rust, without compression
