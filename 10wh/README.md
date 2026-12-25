@@ -20,10 +20,11 @@ It needs a GitHub login with write access to pull requests on `laurens-pilot/ent
 | 5 | selection-lookup | Medium | Low |
 | 6 | album-filter-chips | Medium | Low |
 | 7 | search-people-lookup | Medium | Low |
-| 8 | local-sync-id-lookup | Low to medium | Low |
-| 9 | similar-images-quadratic | Low to medium | Low to medium |
-| 10 | first-sync-fetch-ahead | Low to medium, high with hundreds of albums | Medium |
-| 11 | live-photo-zip | Low to medium | Medium |
+| 8 | memory-lane-recompute | Medium, background work only | Medium |
+| 9 | local-sync-id-lookup | Low to medium | Low |
+| 10 | similar-images-quadratic | Low to medium | Low to medium |
+| 11 | first-sync-fetch-ahead | Low to medium, high with hundreds of albums | Medium |
+| 12 | live-photo-zip | Low to medium | Medium |
 
 All numbers come from a Linux test machine and simulated phones, not from real phones.
 
