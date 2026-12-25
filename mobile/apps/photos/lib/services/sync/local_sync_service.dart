@@ -104,19 +104,18 @@ class LocalSyncService {
     // Local sync must not race downloads; that can create incorrect FilesDB
     // rows.
     await _lock.synchronized(() async {
-      final existingLocalFileIDs = await _db.getExistingLocalFileIDs(ownerID);
-      _logger.info("${existingLocalFileIDs.length} localIDs were discovered");
-
       final syncStartTime = DateTime.now().microsecondsSinceEpoch;
       final lastDBUpdationTime = _prefs.getInt(kDbUpdationTimeKey) ?? 0;
       final startTime = DateTime.now().microsecondsSinceEpoch;
       if (lastDBUpdationTime != 0) {
         await _loadAndStoreDiff(
-          existingLocalFileIDs,
+          ownerID,
           fromTime: lastDBUpdationTime,
           toTime: syncStartTime,
         );
       } else {
+        final existingLocalFileIDs = await _db.getExistingLocalFileIDs(ownerID);
+        _logger.info("${existingLocalFileIDs.length} localIDs were discovered");
         Bus.instance.fire(
           SyncStatusUpdate(SyncStatus.startedFirstGalleryImport),
         );
@@ -125,7 +124,8 @@ class LocalSyncService {
         var toTime = DateTime(toYear).microsecondsSinceEpoch;
         while (toTime < syncStartTime) {
           await _loadAndStoreDiff(
-            existingLocalFileIDs,
+            ownerID,
+            allExistingLocalIDs: existingLocalFileIDs,
             fromTime: startTime,
             toTime: toTime,
           );
@@ -134,7 +134,8 @@ class LocalSyncService {
           toTime = DateTime(toYear).microsecondsSinceEpoch;
         }
         await _loadAndStoreDiff(
-          existingLocalFileIDs,
+          ownerID,
+          allExistingLocalIDs: existingLocalFileIDs,
           fromTime: startTime,
           toTime: syncStartTime,
         );
@@ -349,7 +350,8 @@ class LocalSyncService {
   }
 
   Future<void> _loadAndStoreDiff(
-    Set<String> existingLocalDs, {
+    int ownerID, {
+    Set<String>? allExistingLocalIDs,
     required int fromTime,
     required int toTime,
   }) async {
@@ -358,6 +360,14 @@ class LocalSyncService {
 
     final List<EnteFile> files = result.item2;
     if (files.isNotEmpty) {
+      // Later syncs find few files, so look up only those instead of loading
+      // the whole library's IDs.
+      final existingLocalIDs =
+          allExistingLocalIDs ??
+          await _db.getExistingLocalFileIDsAmong(
+            files.map((file) => file.localID).nonNulls,
+            ownerID,
+          );
       await FilesDB.instance.insertLocalAssets(
         result.item1,
         shouldAutoBackup:
@@ -370,10 +380,10 @@ class LocalSyncService {
             " to " +
             DateTime.fromMicrosecondsSinceEpoch(toTime).toString(),
       );
-      await _trackUpdatedFiles(files, existingLocalDs);
+      await _trackUpdatedFiles(files, existingLocalIDs);
       final List<EnteFile> allFiles = [];
       allFiles.addAll(files);
-      files.removeWhere((file) => existingLocalDs.contains(file.localID));
+      files.removeWhere((file) => existingLocalIDs.contains(file.localID));
       await _db.insertMultiple(
         files,
         conflictAlgorithm: SqliteAsyncConflictAlgorithm.ignore,

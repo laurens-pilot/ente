@@ -1137,6 +1137,27 @@ class FilesDB with SqlDbBase {
     return result;
   }
 
+  /// The subset of [localIDs] that [getExistingLocalFileIDs] would return.
+  Future<Set<String>> getExistingLocalFileIDsAmong(
+    Iterable<String> localIDs,
+    int ownerID,
+  ) async {
+    final db = await instance.sqliteAsyncDB;
+    final result = <String>{};
+    for (final ids in localIDs.slices(500)) {
+      final rows = await db.getAll(
+        'SELECT DISTINCT $columnLocalID FROM $filesTable '
+        'WHERE $columnLocalID IN (${SqlDbBase.getParams(ids.length)}) '
+        'AND ($columnOwnerID IS NULL OR $columnOwnerID = ?)',
+        [...ids, ownerID],
+      );
+      for (final row in rows) {
+        result.add(row[columnLocalID] as String);
+      }
+    }
+    return result;
+  }
+
   Future<Set<String>> getLocalIDsMarkedForOrAlreadyUploaded(int ownerID) async {
     final db = await instance.sqliteAsyncDB;
     final rows = await db.getAll(
