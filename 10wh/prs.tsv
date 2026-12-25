@@ -1,0 +1,9 @@
+backup-queue-freeze	[mob][photos] Fix freeze when a large backup is queued
+uploaded-file-id-index	[mob][photos] Look up uploaded files through an index
+unselect-freeze	[mob][photos] Fix a freeze when unselecting photos whose device copy is gone
+image-dimensions-header	[mob][photos] Read image dimensions from the header instead of decoding the photo
+selection-lookup	[mob][photos] Look up selected files without scanning the selection
+album-filter-chips	[mob][photos] Read face clusters only for the files on the page
+search-people-lookup	[mob][photos] Read only the matching people's faces when searching
+local-sync-id-lookup	[mob][photos] Look up only the files a local sync finds
+live-photo-zip	[mob][photos] Create Live Photo archives in Rust, without compression
