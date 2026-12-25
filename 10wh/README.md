@@ -22,7 +22,8 @@ It needs a GitHub login with write access to pull requests on `laurens-pilot/ent
 | 7 | search-people-lookup | Medium | Low |
 | 8 | local-sync-id-lookup | Low to medium | Low |
 | 9 | similar-images-quadratic | Low to medium | Low to medium |
-| 10 | live-photo-zip | Low to medium | Medium |
+| 10 | first-sync-fetch-ahead | Low to medium, high with hundreds of albums | Medium |
+| 11 | live-photo-zip | Low to medium | Medium |
 
 All numbers come from a Linux test machine and simulated phones, not from real phones.
 
