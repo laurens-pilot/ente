@@ -644,15 +644,17 @@ class _SimilarImagesPageState extends State<SimilarImagesPage> {
       _pageState = SimilarImagesPageState.results;
       _sortSimilarFiles();
 
+      final autoSelectFiles = <EnteFile>{};
       for (final group in _similarFilesList) {
         if (group.files.length > 1) {
           for (int i = 1; i < group.files.length; i++) {
             final file = group.files[i];
             if (FavoritesService.instance.isFavoriteCache(file)) continue;
-            _selectedFiles.toggleSelection(file);
+            autoSelectFiles.add(file);
           }
         }
       }
+      _selectedFiles.selectAll(autoSelectFiles);
 
       if (_isDisposed) return;
       setState(() {});
@@ -1041,47 +1043,14 @@ class _SimilarImagesPageState extends State<SimilarImagesPage> {
         }
       }
     }
-    final Map<int, Set<EnteFile>> collectionToFilesToAddMap = {};
-    final allDeleteFiles = <EnteFile>{};
-    final groupsToRemove = <SimilarFiles>{};
-    for (final similarGroup in _similarFilesList) {
-      final groupDeleteFiles = <EnteFile>{};
-      for (final file in filesToDelete) {
-        if (similarGroup.containsFile(file)) {
-          similarGroup.removeFile(file);
-          groupDeleteFiles.add(file);
-          allDeleteFiles.add(file);
-          if (similarGroup.isEmpty) {
-            break;
-          }
-        }
-      }
-      if (similarGroup.length <= 1) {
-        groupsToRemove.add(similarGroup);
-      }
-      if (groupDeleteFiles.isNotEmpty) {
-        filesToDelete.removeAll(groupDeleteFiles);
-      }
-      if (!similarGroup.isEmpty && createSymlink) {
-        final filesToKeep = similarGroup.files;
-        final collectionIDs = filesToKeep
-            .map((file) => file.collectionID)
-            .toSet();
-        for (final deletedFile in groupDeleteFiles) {
-          final collectionID = deletedFile.collectionID;
-          if (collectionIDs.contains(collectionID) || collectionID == null) {
-            continue;
-          }
-          if (!collectionToFilesToAddMap.containsKey(collectionID)) {
-            collectionToFilesToAddMap[collectionID] = {};
-          }
-          collectionToFilesToAddMap[collectionID]!.addAll(filesToKeep);
-        }
-      }
-    }
-    for (final group in groupsToRemove) {
-      _similarFilesList.remove(group);
-    }
+    final (
+      deleted: allDeleteFiles,
+      filesToAdd: collectionToFilesToAddMap,
+    ) = deleteFromSimilarFiles(
+      _similarFilesList,
+      filesToDelete,
+      createSymlink: createSymlink,
+    );
     _sortSimilarFiles(updateState: false);
 
     final int collectionCnt = collectionToFilesToAddMap.keys.length;

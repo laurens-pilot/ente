@@ -1,0 +1,1 @@
+- Fixed Similar images freezing in large libraries when it opens and when you delete many photos.

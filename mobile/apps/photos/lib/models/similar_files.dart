@@ -1,5 +1,6 @@
 import "dart:convert";
 
+import "package:collection/collection.dart";
 import "package:photos/models/file/file.dart";
 import "package:photos/services/search_service.dart";
 
@@ -66,6 +67,57 @@ class SimilarFiles {
   ) {
     return SimilarFiles.fromJson(jsonDecode(jsonString), fileMap);
   }
+}
+
+/// Removes [filesToDelete] from [groups] and drops the groups that are left with
+/// at most one file. Files that were in no group stay in [filesToDelete].
+///
+/// `filesToAdd` holds, for each collection that loses its last file of a group,
+/// the files of that group which are kept.
+({Set<EnteFile> deleted, Map<int, Set<EnteFile>> filesToAdd})
+deleteFromSimilarFiles(
+  List<SimilarFiles> groups,
+  Set<EnteFile> filesToDelete, {
+  required bool createSymlink,
+}) {
+  final groupsByFileID = <int, List<SimilarFiles>>{
+    for (final file in filesToDelete) ?file.uploadedFileID: [],
+  };
+  for (final group in groups) {
+    for (final fileID in group.fileIds) {
+      groupsByFileID[fileID]?.add(group);
+    }
+  }
+  final deletedByGroup = <SimilarFiles, Set<EnteFile>>{};
+  for (final file in filesToDelete) {
+    final group = groupsByFileID[file.uploadedFileID]?.firstWhereOrNull(
+      (group) => group.containsFile(file),
+    );
+    if (group == null) continue;
+    group.removeFile(file);
+    (deletedByGroup[group] ??= {}).add(file);
+  }
+
+  final deleted = <EnteFile>{};
+  final filesToAdd = <int, Set<EnteFile>>{};
+  for (final group in groups) {
+    final groupDeleteFiles = deletedByGroup[group];
+    if (groupDeleteFiles == null) continue;
+    deleted.addAll(groupDeleteFiles);
+    if (group.isEmpty || !createSymlink) continue;
+    final filesToKeep = group.files;
+    final collectionIDs = filesToKeep.map((file) => file.collectionID).toSet();
+    for (final deletedFile in groupDeleteFiles) {
+      final collectionID = deletedFile.collectionID;
+      if (collectionIDs.contains(collectionID) || collectionID == null) {
+        continue;
+      }
+      (filesToAdd[collectionID] ??= {}).addAll(filesToKeep);
+    }
+  }
+  filesToDelete.removeAll(deleted);
+  groups.removeWhere((group) => group.length <= 1);
+  return (deleted: deleted, filesToAdd: filesToAdd);
 }
 
 class SimilarFilesCache {
