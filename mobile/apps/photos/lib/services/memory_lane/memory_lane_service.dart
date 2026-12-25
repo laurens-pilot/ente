@@ -297,6 +297,10 @@ class MemoryLaneService {
       timeline.entries.map((entry) => entry.faceId),
       useTempCache: false,
     )) {
+      _queueTimelineCropReadiness(
+        schedule.personID,
+        isCluster: schedule.isCluster,
+      );
       return null;
     }
     return timeline;
@@ -385,9 +389,33 @@ class MemoryLaneService {
       isCluster: isCluster,
     );
     await _refreshReadyPersonIds();
+    if (_hasUnsupportedOriginals(timeline.entries, filesById)) {
+      _reselectWithoutUnsupportedOriginals(personId, isCluster: isCluster);
+      return;
+    }
     if (!cropsReady) {
       _logger.warning("Crop repair failed for $personId");
     }
+  }
+
+  bool _hasUnsupportedOriginals(
+    List<MemoryLaneEntry> entries,
+    Map<int, EnteFile> filesById,
+  ) {
+    return entries.any((entry) {
+      final file = filesById[entry.fileId];
+      return file != null && hasUnsupportedOriginal(file);
+    });
+  }
+
+  void _reselectWithoutUnsupportedOriginals(
+    String personId, {
+    required bool isCluster,
+  }) {
+    _logger.info(
+      "Reselecting timeline for $personId without unsupported originals",
+    );
+    schedulePersonRecompute(personId, isCluster: isCluster, force: true);
   }
 
   Future<void> _invalidateTimeline(String id) async {
@@ -626,6 +654,8 @@ class MemoryLaneService {
     if (!isFeatureEnabled || request.isRevoked) {
       return;
     }
+    bool isCurrentRequest() =>
+        !request.isRevoked && identical(_pendingRequests[personId], request);
     if (!isCluster && !PersonService.isInitialized) {
       _logger.warning(
         "Recompute skipped for $personId: PersonService unavailable",
@@ -688,8 +718,7 @@ class MemoryLaneService {
         logicVersion: _timelineLogicVersion,
         isCluster: isCluster,
       ),
-      () =>
-          !request.isRevoked && identical(_pendingRequests[personId], request),
+      isCurrentRequest,
     );
     if (!timeline.isEligible) {
       await _refreshReadyPersonIds();
@@ -702,6 +731,12 @@ class MemoryLaneService {
       isCluster: isCluster,
     );
     await _refreshReadyPersonIds();
+    if (_hasUnsupportedOriginals(timeline.entries, filesById)) {
+      if (isCurrentRequest()) {
+        _reselectWithoutUnsupportedOriginals(personId, isCluster: isCluster);
+      }
+      return;
+    }
     if (!cropsReady) {
       _logger.warning("Crop repair failed for $personId");
       _queueTimelineCropReadiness(personId, isCluster: isCluster);
@@ -747,7 +782,9 @@ class MemoryLaneService {
         continue;
       }
       final file = fileMap[fileId];
-      if (file == null || file.fileType == FileType.video) {
+      if (file == null ||
+          file.fileType == FileType.video ||
+          hasUnsupportedOriginal(file)) {
         continue;
       }
       if ((file.creationTime ?? 0) <= 0) {
@@ -900,12 +937,18 @@ class MemoryLaneService {
         _logger.warning("Missing faces for $personId file ${group.key}");
         continue;
       }
+      if (_hasUnsupportedOriginals(entries, fileMap)) {
+        return false;
+      }
       final cropMap = await getCachedFaceCrops(
         file,
         selectedFaces,
         useFullFile: true,
         useTempCache: false,
       );
+      if (hasUnsupportedOriginal(file)) {
+        return false;
+      }
       if (cropMap == null) {
         allCropsReady = false;
         continue;

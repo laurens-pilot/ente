@@ -26,7 +26,15 @@ final LRUMap<String, Uint8List?> _faceCropThumbnailCache = LRUMap(100);
 
 final LRUMap<String, String> _personOrClusterIdToCachedFaceID = LRUMap(2000);
 
-typedef _FaceCrops = ({Map<String, Uint8List> crops, bool useFullFile});
+typedef _Original = ({
+  int? uploadedFileID,
+  String? decryptionHeader,
+  String? localID,
+});
+
+final Set<_Original> _unsupportedOriginals = {};
+
+typedef _FaceCrops = ({Map<String, Uint8List> crops, bool cacheAsFullCrop});
 
 TaskQueue<String, _FaceCrops?> _queueFullFileFaceGenerations =
     TaskQueue<String, _FaceCrops?>(
@@ -56,6 +64,15 @@ Uint8List? _checkInMemoryCachedCropForFaceID(String faceID) {
   final Uint8List? cachedCover = _faceCropCache.get(faceID);
   return cachedCover;
 }
+
+_Original _originalOf(EnteFile file) => (
+  uploadedFileID: file.uploadedFileID,
+  decryptionHeader: file.fileDecryptionHeader,
+  localID: file.localID,
+);
+
+bool hasUnsupportedOriginal(EnteFile file) =>
+    _unsupportedOriginals.contains(_originalOf(file));
 
 Future<bool> areFullFaceCropsCached(
   Iterable<String> faceIDs, {
@@ -196,7 +213,7 @@ Future<Map<String, Uint8List>?> getCachedFaceCrops(
       return faceIdToCrop;
     }
 
-    if (!useFullFile) {
+    if (!useFullFile || hasUnsupportedOriginal(enteFile)) {
       for (final face in faces) {
         if (facesWithoutCrops.containsKey(face.faceID)) {
           final Uint8List? cachedFaceThumbnail = _faceCropThumbnailCache.get(
@@ -225,7 +242,7 @@ Future<Map<String, Uint8List>?> getCachedFaceCrops(
       final Uint8List? computedCrop = result.crops[entry.key];
       if (computedCrop != null) {
         faceIdToCrop[entry.key] = computedCrop;
-        if (result.useFullFile) {
+        if (result.cacheAsFullCrop) {
           await _putCachedCropForFaceID(
             entry.key,
             computedCrop,
@@ -406,6 +423,10 @@ Future<_FaceCrops?> _getFaceCrops(
   Map<String, FaceBox> faceBoxeMap, {
   bool useFullFile = true,
 }) async {
+  if (useFullFile && hasUnsupportedOriginal(file)) {
+    return _getFaceCrops(file, faceBoxeMap, useFullFile: false);
+  }
+  final original = _originalOf(file);
   late String? imagePath;
   if (useFullFile && file.fileType != FileType.video) {
     File? ioFile = await getFile(file);
@@ -462,6 +483,7 @@ Future<_FaceCrops?> _getFaceCrops(
       _logger.info(
         "Full image unsupported for face crops, falling back to thumbnail for ${file.tag}",
       );
+      _unsupportedOriginals.add(original);
       return _getFaceCrops(file, faceBoxeMap, useFullFile: false);
     }
     rethrow;
@@ -470,5 +492,5 @@ Future<_FaceCrops?> _getFaceCrops(
   for (int i = 0; i < faceCrop.length; i++) {
     result[faceIds[i]] = faceCrop[i];
   }
-  return (crops: result, useFullFile: useFullFile);
+  return (crops: result, cacheAsFullCrop: useFullFile);
 }
