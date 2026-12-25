@@ -1,0 +1,1 @@
+- Large albums now appear faster the first time they sync, especially on slow connections.

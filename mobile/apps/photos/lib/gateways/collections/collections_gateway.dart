@@ -1,10 +1,12 @@
 import "package:dio/dio.dart";
+import "package:photos/core/network/network.dart";
 import "package:photos/gateways/collections/models/create_request.dart";
 import "package:photos/gateways/collections/models/metadata.dart";
 import "package:photos/src/rust/third_party/ente_frb_lib/collections.dart";
 
 class CollectionsGateway {
   final Dio _enteDio;
+  final _collectionsWithMoreDiff = <int>{};
 
   CollectionsGateway(this._enteDio);
 
@@ -72,10 +74,20 @@ class CollectionsGateway {
     required int collectionID,
     required int sinceTime,
   }) async {
+    // A page holds up to 2,500 files, about 3 MB. Only an album's first diff and
+    // the pages after one that had more are likely to be that large.
+    final canBeLarge =
+        sinceTime == 0 || _collectionsWithMoreDiff.contains(collectionID);
     final response = await _enteDio.get(
       "/collections/v2/diff",
       queryParameters: {"collectionID": collectionID, "sinceTime": sinceTime},
+      options: canBeLarge ? Options(extra: largeResponseExtra) : null,
     );
+    if (response.data["hasMore"] == true) {
+      _collectionsWithMoreDiff.add(collectionID);
+    } else {
+      _collectionsWithMoreDiff.remove(collectionID);
+    }
     return response.data;
   }
 

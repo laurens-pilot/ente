@@ -18,6 +18,16 @@ import 'package:photos/core/network/ente_interceptor.dart';
 import "package:shared_preferences/shared_preferences.dart";
 import "package:ua_client_hints/ua_client_hints.dart";
 
+/// Marks a request whose response can be much larger than 64 KB.
+///
+/// package:http2 has no setting for the 64 KB receive window of a connection,
+/// which all requests to a host share, so over HTTP/2 a response arrives at no
+/// more than 64 KB per round trip. Marked requests use HTTP/1.1, where dart:io
+/// also asks for gzip. That takes a connection of its own, so leave requests
+/// with small responses unmarked.
+const largeResponseExtra = {_largeResponse: true};
+const _largeResponse = "largeResponse";
+
 class NetworkClient {
   final _logger = Logger("NetworkClient");
   final _http2FallbackPolicy = _Http2FallbackPolicy();
@@ -227,6 +237,9 @@ class _AdaptiveHttpClientAdapter implements HttpClientAdapter {
       return _fallbackAdapter.fetch(options, requestStream, cancelFuture);
     }
     if (_fallbackPolicy.isUnsupported(options.uri)) {
+      return _fallbackAdapter.fetch(options, requestStream, cancelFuture);
+    }
+    if (options.extra[_largeResponse] == true) {
       return _fallbackAdapter.fetch(options, requestStream, cancelFuture);
     }
     if (_shouldUseFallbackForRequestBody(

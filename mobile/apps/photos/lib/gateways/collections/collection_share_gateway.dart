@@ -1,4 +1,5 @@
 import "package:dio/dio.dart";
+import "package:photos/core/network/network.dart";
 import "package:photos/gateways/collections/models/collection_share.dart";
 import "package:photos/gateways/collections/models/public_url.dart";
 import "package:photos/models/api/collection/user.dart";
@@ -202,7 +203,7 @@ class CollectionShareGateway {
   }) async {
     final response = await _enteDio.get(
       "/public-collection/diff",
-      options: Options(headers: headers),
+      options: Options(headers: headers, extra: largeResponseExtra),
       queryParameters: {"sinceTime": sinceTime},
     );
     return response.data;
