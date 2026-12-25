@@ -1113,7 +1113,7 @@ fn stored_search_in(
     let degenerate = max_distance.is_some_and(|distance| !distance.is_finite() || distance < 0.0);
     let params = SearchParams {
         limit: Some(count),
-        max_distance: None,
+        max_distance,
         exact,
         allowed_keys: None,
     };
@@ -1122,18 +1122,13 @@ fn stored_search_in(
             visit(key, Vec::new());
             continue;
         }
-        let mut matches = search_stored(
+        let matches = search_stored(
             view.graph(),
             &view.arena,
             slot,
             &params,
             allowed_slots.as_ref(),
         );
-        if let Some(cap) = max_distance {
-            let keep = matches.partition_point(|entry| entry.distance <= cap);
-            matches.truncate(keep);
-            matches.shrink_to_fit();
-        }
         visit(key, matches);
     }
 }

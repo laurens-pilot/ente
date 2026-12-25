@@ -228,7 +228,7 @@ fn neighbors(
         exact,
         among_input,
     )?;
-    Ok(found
+    let mut matches: Vec<(i64, Neighbors)> = found
         .into_iter()
         .filter_map(|found| {
             let neighbors = found
@@ -240,7 +240,35 @@ fn neighbors(
                 .collect();
             Some((found.key.parse().ok()?, neighbors))
         })
-        .collect())
+        .collect();
+    match_both_ways(&mut matches);
+    Ok(matches)
+}
+
+// An approximate search can find photo b from a, but miss a from b.
+fn match_both_ways(matches: &mut [(i64, Neighbors)]) {
+    let positions: HashMap<i64, usize> = matches
+        .iter()
+        .enumerate()
+        .map(|(position, (file_id, _))| (*file_id, position))
+        .collect();
+    let mut missing = Vec::new();
+    for (file_id, neighbors) in matches.iter() {
+        for (other, distance) in neighbors {
+            if let Some(&position) = positions.get(other)
+                && !matches[position].1.iter().any(|(id, _)| id == file_id)
+            {
+                missing.push((position, *file_id, *distance));
+            }
+        }
+    }
+    for (position, file_id, distance) in missing {
+        let neighbors = &mut matches[position].1;
+        if neighbors.len() < NEIGHBORS {
+            let at = neighbors.partition_point(|(_, other)| *other <= distance);
+            neighbors.insert(at, (file_id, distance));
+        }
+    }
 }
 
 fn release(store: &MlStore) {
@@ -403,7 +431,7 @@ mod tests {
 
     use super::{
         Candidate, Extended, Group, Neighbors, People, Seeds, Tier, candidate, clustered_people,
-        extend_library_groups, group, groups, library_groups,
+        extend_library_groups, group, groups, library_groups, match_both_ways,
     };
     use crate::files::{File, Kind};
     use crate::ml_db::ClipEmbedding;
@@ -437,6 +465,26 @@ mod tests {
             file_ids: file_ids.to_vec(),
             furthest_distance,
         }
+    }
+
+    #[test]
+    fn a_match_found_from_one_side_counts_for_both() {
+        let full: Vec<(i64, f64)> = (100..200).map(|other| (other, 0.01)).collect();
+        let mut matches = matches(&[
+            (1, &[(2, 0.01), (3, 0.02), (9, 0.03)]),
+            (2, &[(3, 0.005), (4, 0.01), (5, 0.02)]),
+            (3, &[(2, 0.005), (1, 0.02)]),
+            (4, &[]),
+            (5, &full),
+        ]);
+
+        match_both_ways(&mut matches);
+
+        assert_eq!(matches[0].1, [(2, 0.01), (3, 0.02), (9, 0.03)]);
+        assert_eq!(matches[1].1, [(3, 0.005), (4, 0.01), (1, 0.01), (5, 0.02)]);
+        assert_eq!(matches[2].1, [(2, 0.005), (1, 0.02)]);
+        assert_eq!(matches[3].1, [(2, 0.01)]);
+        assert_eq!(matches[4].1, full);
     }
 
     #[test]

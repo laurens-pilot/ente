@@ -23,6 +23,11 @@ const SMALL_FILTER_FLOOR: usize = 1024;
 const SMALL_FILTER_LIMIT_FACTOR: usize = 4;
 const RANGE_SEARCH_FLOOR: usize = 200;
 const RANGE_EXPANSION_SLACK: f32 = 0.10;
+// When a stored search with a distance cut may stop before its result heap settles.
+const CUT_SLACK: f32 = 2.0;
+const CUT_PATIENCE: usize = 8;
+// Links between near duplicates crowd out all others, so in a crowd the way to the rest is long.
+const CUT_CROWD: usize = M;
 const LEVEL_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 const NEIGHBOR_BATCH: usize = LEVEL_ZERO_NEIGHBOR_CAP;
 const ABSENT_LEVEL: u16 = u16::MAX;
@@ -343,7 +348,14 @@ impl Graph {
                     arena,
                     query,
                 };
-                context.search_layer(&entries, link_level, EF_CONSTRUCTION, Some(slot), &|_| true)
+                context.search_layer(
+                    &entries,
+                    link_level,
+                    EF_CONSTRUCTION,
+                    Some(slot),
+                    None,
+                    &|_| true,
+                )
             };
             let cap = neighbor_cap(link_level);
             let mut selected = [0u32; LEVEL_ZERO_NEIGHBOR_CAP];
@@ -591,6 +603,7 @@ impl QueryContext<'_> {
         level: usize,
         ef: usize,
         banned: Option<u32>,
+        cut: Option<f32>,
         admit: &impl Fn(u32) -> bool,
     ) -> Vec<Scored> {
         debug_assert!(ef > 0);
@@ -614,9 +627,24 @@ impl QueryContext<'_> {
         }
         let mut slots = [0u32; NEIGHBOR_BATCH];
         let mut distances = [0.0f32; NEIGHBOR_BATCH];
+        let (mut within_cut, mut beyond_cut) = (0, 0);
         while let Some(Reverse(current)) = candidates.pop() {
-            if results.len() >= ef && results.peek().is_some_and(|worst| current > *worst) {
+            let full = results.len() >= ef;
+            if full && results.peek().is_some_and(|worst| current > *worst) {
                 break;
+            }
+            if let Some(cut) = cut {
+                if current.distance <= cut {
+                    within_cut += 1;
+                } else if full {
+                    if within_cut < CUT_CROWD
+                        && beyond_cut >= CUT_PATIENCE
+                        && current.distance > cut * CUT_SLACK
+                    {
+                        break;
+                    }
+                    beyond_cut += 1;
+                }
             }
             for chunk in self
                 .graph
@@ -649,7 +677,7 @@ impl QueryContext<'_> {
         let top = self.graph.level_of(entry).map_or(0, usize::from);
         let mut entries = vec![self.scored(entry)];
         for level in (1..=top).rev() {
-            entries = self.search_layer(&entries, level, EF_SEARCH_UPPER, None, &|_| true);
+            entries = self.search_layer(&entries, level, EF_SEARCH_UPPER, None, None, &|_| true);
         }
         entries
     }
@@ -659,7 +687,7 @@ impl QueryContext<'_> {
         if entries.is_empty() {
             return Vec::new();
         }
-        self.search_layer(&entries, 0, ef, None, admit)
+        self.search_layer(&entries, 0, ef, None, None, admit)
     }
 
     fn top_scored_near(
@@ -667,18 +695,19 @@ impl QueryContext<'_> {
         slot: u32,
         ef: usize,
         fill: usize,
+        cut: Option<f32>,
         admit: &impl Fn(u32) -> bool,
     ) -> Vec<Scored> {
         if self.graph.level_neighbors(slot, 0).is_empty() {
             return self.top_scored(ef, admit);
         }
-        let near = self.search_layer(&[self.scored(slot)], 0, ef, None, admit);
+        let near = self.search_layer(&[self.scored(slot)], 0, ef, None, cut, admit);
         if near.len() >= fill {
             return near;
         }
         let mut entries = vec![self.scored(slot)];
         entries.extend(self.level_zero_entries());
-        self.search_layer(&entries, 0, ef, None, admit)
+        self.search_layer(&entries, 0, ef, None, None, admit)
     }
 
     fn range_scored(&self, max_distance: f32, admit: &impl Fn(u32) -> bool) -> Vec<Scored> {
@@ -874,7 +903,9 @@ fn approx_limited(
     let excluded = stored_slot.is_some_and(|slot| admissible(context.arena, allowed, slot));
     let available = bound - usize::from(excluded);
     let scored = match stored_slot {
-        Some(slot) => context.top_scored_near(slot, ef, ef.min(available), &admit),
+        Some(slot) => {
+            context.top_scored_near(slot, ef, ef.min(available), params.max_distance, &admit)
+        }
         None => context.top_scored(ef, &admit),
     };
     if scored.len() < limit.min(available) {
@@ -1608,6 +1639,58 @@ mod tests {
         assert_sorted(&found);
         assert!(found.iter().all(|hit| hit.key != "key-120"));
         assert_leading_group(&arena, &found, 79, 1, 80);
+    }
+
+    #[test]
+    fn a_distance_cut_loses_no_stored_key_matches() {
+        // The first loses matches without CUT_CROWD, the second without CUT_SLACK.
+        for (dims, every, burst, spread, seed) in [
+            (64, 100, 60, 0.1, 2),
+            (64, 400, 260, 0.03, 0),
+            (512, 12, 3, 0.0, 80),
+        ] {
+            let (arena, graph) = build_bursts(dims, every, burst, spread, seed);
+            for cut in [0.01, 0.04, 0.15] {
+                for slot in arena.live_slots() {
+                    let stored = |max_distance| {
+                        let params = params(Some(100), max_distance, false);
+                        search_stored(&graph, &arena, slot, &params, None)
+                    };
+                    let mut complete = stored(None);
+                    complete.retain(|hit| hit.distance <= cut);
+                    assert_eq!(stored(Some(cut)), complete, "burst {burst} cut {cut}");
+                }
+            }
+        }
+    }
+
+    fn build_bursts(
+        dims: usize,
+        every: usize,
+        burst: usize,
+        spread: f32,
+        seed: u64,
+    ) -> (VectorArena, Graph) {
+        let mut state = seed;
+        let mut random = || (splitmix64(&mut state) >> 40) as f32 / (1u64 << 24) as f32;
+        let mut arena = VectorArena::new(dims).unwrap();
+        for index in 0..1200 {
+            let mut add = |center: &[f32], spread| {
+                let photo = arena.slot_count();
+                let vector = jittered(center, JITTER_SEED + seed * 10_000 + photo as u64, spread);
+                arena.upsert(&format!("key-{photo}"), &vector).unwrap();
+                vector
+            };
+            let photo = add(&group_center(index % 9, dims), 0.3 + 0.7 * random());
+            if index % every == every / 2 {
+                let spread = spread * (0.5 + random());
+                for _ in 0..burst {
+                    add(&photo, spread * (0.2 + random()));
+                }
+            }
+        }
+        let graph = Graph::rebuild(&arena);
+        (arena, graph)
     }
 
     #[test]
