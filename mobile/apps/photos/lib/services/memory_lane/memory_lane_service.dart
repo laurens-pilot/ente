@@ -14,13 +14,16 @@ import "package:photos/events/people_changed_event.dart";
 import "package:photos/models/file/file.dart";
 import "package:photos/models/file/file_type.dart";
 import "package:photos/models/file/local_date_time.dart";
+import "package:photos/models/memory_lane/capture_times.dart";
 import "package:photos/models/memory_lane/memory_lane_models.dart";
 import "package:photos/models/ml/face/face_with_embedding.dart";
 import "package:photos/models/ml/face/person.dart";
 import "package:photos/service_locator.dart";
+import "package:photos/services/collections_service.dart";
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import "package:photos/services/machine_learning/ml_result.dart";
 import "package:photos/services/memory_lane/memory_lane_cache_service.dart";
+import "package:photos/services/memory_lane/memory_lane_inputs.dart";
 import "package:photos/services/search_service.dart";
 import "package:photos/utils/face/face_thumbnail_cache.dart";
 import "package:worker_pool/worker_pool.dart";
@@ -35,6 +38,9 @@ class MemoryLaneService {
   static const _minimumYears = 2;
   static const _minimumFacesPerYear = 4;
   static const _recomputeCooldown = Duration(hours: 2);
+  // Unchanged timelines are still recalculated this often, because a new
+  // detection result (score, blur, size) for a known face is not noticed.
+  static const _unchangedRecomputeInterval = Duration(days: 14);
   static const _timelineLogicVersion = 5;
   static const _minimumFaceSidePixels = 128;
   static const _startupBackfillDelay = Duration(seconds: 15);
@@ -71,6 +77,9 @@ class MemoryLaneService {
   bool get isFeatureEnabled =>
       hasGrantedMLConsent && __isFeatureEnabled && flagService.facesTimeline;
   bool _initialized = false;
+
+  @visibleForTesting
+  bool get hasPendingRequests => _pendingRequests.isNotEmpty;
 
   Timer? _startupBackfillTimer;
 
@@ -138,13 +147,18 @@ class MemoryLaneService {
     } catch (e, s) {
       _logger.severe("_scheduleTimelinesForMemoriesStrip failed:", e, s);
     }
+    final captureTimes = LibraryCaptureTimes();
     if (!isLocalGalleryMode) {
       for (final person in persons) {
         if (person.data.isIgnored) {
           await _invalidateTimeline(person.remoteID);
           continue;
         }
-        schedulePersonRecompute(person.remoteID, force: force);
+        schedulePersonRecompute(
+          person.remoteID,
+          force: force,
+          captureTimes: captureTimes,
+        );
       }
     }
     final cache = await _cacheService.getCache();
@@ -159,7 +173,12 @@ class MemoryLaneService {
       unawaited(Future.wait(tasks).then((_) => _refreshReadyPersonIds()));
     }
     for (final cluster in _topNClusters) {
-      schedulePersonRecompute(cluster, isCluster: true, force: force);
+      schedulePersonRecompute(
+        cluster,
+        isCluster: true,
+        force: force,
+        captureTimes: captureTimes,
+      );
     }
   }
 
@@ -167,6 +186,7 @@ class MemoryLaneService {
     String personId, {
     bool isCluster = false,
     bool force = false,
+    LibraryCaptureTimes? captureTimes,
   }) {
     if (personId.isEmpty) {
       return;
@@ -177,7 +197,10 @@ class MemoryLaneService {
       pendingRequest.isRevoked = true;
       _precomputeQueue.removeTask(pendingRequest);
     }
-    final request = _TimelineRequest(force);
+    final request = _TimelineRequest(
+      force,
+      captureTimes ?? LibraryCaptureTimes(),
+    );
     _pendingRequests[personId] = request;
     _precomputeQueue
         .addTask(request, () async {
@@ -667,16 +690,43 @@ class MemoryLaneService {
       _lastForcedComputeMicros[personId] = nowMicros;
     }
 
+    final isLocalGallery = isLocalGalleryMode;
     final faceIds = isCluster
         ? await _mlDataDB.getFaceIDsForCluster(personId)
         : await _mlDataDB.getFaceIDsForPerson(personId);
+    final minCreationTimeMicros = _eligibleCreationTimeCutoffMicros(
+      person?.data.birthDate,
+    );
+    if (!force &&
+        !isLocalGallery &&
+        existing != null &&
+        logEntry != null &&
+        nowMicros - logEntry.lastComputedMicros <
+            _unchangedRecomputeInterval.inMicroseconds &&
+        await _isUnchanged(
+          logEntry,
+          faceIds,
+          minCreationTimeMicros,
+          request.captureTimes,
+        )) {
+      if (existing.isEligible && !await _areTimelineFaceCropsCached(existing)) {
+        _queueTimelineCropReadiness(personId, isCluster: isCluster);
+      }
+      return;
+    }
+    final inputs = MemoryLaneInputs(
+      logicVersion: _timelineLogicVersion,
+      minCreationTimeMicros: minCreationTimeMicros,
+    );
     final (timeline, filesById) = await _computeTimeline(
       faceIds,
       personId,
       nowMicros,
-      _eligibleCreationTimeCutoffMicros(person?.data.birthDate),
+      minCreationTimeMicros,
+      inputs,
       isCluster: isCluster,
     );
+    final fingerprint = isLocalGallery ? null : inputs.fingerprint;
     await _cacheService.upsertTimelineAndLog(
       timeline,
       MemoryLaneComputeLogEntry(
@@ -687,6 +737,10 @@ class MemoryLaneService {
         lastComputedMicros: nowMicros,
         logicVersion: _timelineLogicVersion,
         isCluster: isCluster,
+        inputsFingerprint: fingerprint,
+        facesWithoutDetails: fingerprint == null
+            ? const []
+            : inputs.facesWithoutDetails,
       ),
       () =>
           !request.isRevoked && identical(_pendingRequests[personId], request),
@@ -708,11 +762,53 @@ class MemoryLaneService {
     }
   }
 
+  /// Whether [_computeTimeline] would return the timeline of [logEntry] again.
+  Future<bool> _isUnchanged(
+    MemoryLaneComputeLogEntry logEntry,
+    Iterable<String> faceIds,
+    int? minCreationTimeMicros,
+    LibraryCaptureTimes libraryCaptureTimes,
+  ) async {
+    if (logEntry.inputsFingerprint == null) {
+      return false;
+    }
+    try {
+      final captureTimes = await libraryCaptureTimes.value;
+      if (captureTimes == null) {
+        return false;
+      }
+      final inputs = MemoryLaneInputs(
+        logicVersion: _timelineLogicVersion,
+        minCreationTimeMicros: minCreationTimeMicros,
+      );
+      for (final faceId in faceIds) {
+        inputs.add(faceId, captureTimes[getFileIdFromFaceId<int>(faceId)]);
+      }
+      if (inputs.fingerprint != logEntry.inputsFingerprint) {
+        return false;
+      }
+      for (final faceId in logEntry.facesWithoutDetails) {
+        final faces = await _mlDataDB.getFacesForGivenFileID(
+          getFileIdFromFaceId<int>(faceId),
+        );
+        if (faces != null && faces.any((face) => face.faceID == faceId)) {
+          return false;
+        }
+      }
+      return true;
+    } catch (e, s) {
+      _logger.warning("Change check failed for ${logEntry.personId}", e, s);
+      return false;
+    }
+  }
+
+  /// Fills [inputs] with the data that the result was calculated from.
   Future<(MemoryLanePersonTimeline, Map<int, EnteFile>)> _computeTimeline(
     Iterable<String> faceIds,
     String personId,
     int nowMicros,
-    int? minCreationTimeMicros, {
+    int? minCreationTimeMicros,
+    MemoryLaneInputs inputs, {
     required bool isCluster,
   }) async {
     if (faceIds.isEmpty) {
@@ -739,18 +835,30 @@ class MemoryLaneService {
         .whereType<int>()
         .toSet();
 
+    int? captureTimeOf(int fileId) {
+      if (hiddenFileIds.contains(fileId)) {
+        return null;
+      }
+      final file = fileMap[fileId];
+      if (file == null || file.fileType == FileType.video) {
+        return null;
+      }
+      if ((file.creationTime ?? 0) <= 0) {
+        return null;
+      }
+      if (file.localDateTime == null) {
+        inputs.isComplete = false;
+      }
+      return file.captureWallClock;
+    }
+
     final faces = <_TimelineFaceData>[];
     final facesByFileId = <int, Map<String, FaceWithoutEmbedding>>{};
     for (final faceId in faceIds) {
       final fileId = getFileIdFromFaceId<int>(faceId);
-      if (hiddenFileIds.contains(fileId)) {
-        continue;
-      }
-      final file = fileMap[fileId];
-      if (file == null || file.fileType == FileType.video) {
-        continue;
-      }
-      if ((file.creationTime ?? 0) <= 0) {
+      final captureTime = captureTimeOf(fileId);
+      inputs.add(faceId, captureTime);
+      if (captureTime == null) {
         continue;
       }
       Map<String, FaceWithoutEmbedding>? facesForFile = facesByFileId[fileId];
@@ -764,12 +872,14 @@ class MemoryLaneService {
         facesByFileId[fileId] = facesForFile;
       }
       final faceDetails = facesForFile[faceId];
+      if (faceDetails == null) {
+        inputs.facesWithoutDetails.add(faceId);
+      }
       if (faceDetails != null && _isTooSmallForMemoryLane(faceDetails)) {
         continue;
       }
       final faceScore = faceDetails?.score ?? 0.0;
       final blurScore = faceDetails?.blur ?? 0.0;
-      final captureTime = file.captureWallClock;
       faces.add(
         _TimelineFaceData(
           faceId: faceId,
@@ -1104,11 +1214,21 @@ class MemoryLaneService {
   }
 }
 
+/// One look at the files, shared by everyone who is checked after a launch and
+/// released with the last of their requests.
+class LibraryCaptureTimes {
+  late final Future<CaptureTimes?> value = FilesDB.instance
+      .getTimelineCaptureTimes(
+        CollectionsService.instance.getHiddenCollectionIds(),
+      );
+}
+
 class _TimelineRequest {
   final bool force;
+  final LibraryCaptureTimes captureTimes;
   bool isRevoked = false;
 
-  _TimelineRequest(this.force);
+  _TimelineRequest(this.force, this.captureTimes);
 }
 
 class _TimelineFaceData {

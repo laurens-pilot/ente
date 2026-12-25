@@ -18,6 +18,7 @@ import "package:photos/models/file/local_date_time.dart";
 import 'package:photos/models/file_load_result.dart';
 import 'package:photos/models/freeable_space_info.dart';
 import 'package:photos/models/location/location.dart';
+import "package:photos/models/memory_lane/capture_times.dart";
 import "package:photos/models/metadata/common_keys.dart";
 import "package:photos/models/metadata/file_magic.dart";
 import "package:photos/services/filter/db_filters.dart";
@@ -1882,6 +1883,22 @@ class FilesDB with SqlDbBase {
     return rows.isNotEmpty;
   }
 
+  /// When every photo that can be part of a timeline was taken. Null while some
+  /// rows still lack a local datetime.
+  Future<CaptureTimes?> getTimelineCaptureTimes(
+    Set<int> hiddenCollectionIDs,
+  ) async {
+    final db = await instance.sqliteAsyncDB;
+    if (!_ordersByLocalDateTime) {
+      return null;
+    }
+    return db.readTransaction(
+      (tx) => tx.computeWithDatabase(
+        _readTimelineCaptureTimesInDatabase(hiddenCollectionIDs),
+      ),
+    );
+  }
+
   Future<Map<int, EnteFile>> getFileIDToFileFromIDs(List<int> ids) async {
     final result = <int, EnteFile>{};
     if (ids.isEmpty) {
@@ -2912,5 +2929,49 @@ _readMaterializedFilesInDatabase({
     }
 
     return (files: filter?.apply(files) ?? files, rawRowCount: rawRowCount);
+  };
+}
+
+Future<CaptureTimes?> Function(CommonDatabase)
+_readTimelineCaptureTimesInDatabase(Set<int> hiddenCollectionIDs) {
+  return (CommonDatabase database) async {
+    final times = <int, int>{};
+    final hiddenFileIDs = <int>{};
+    // A file can have several rows. Like in getFileIDToFileFromIDs, the last
+    // one counts.
+    final statement = database.prepare(
+      'SELECT ${FilesDB.columnUploadedFileID}, ${FilesDB.columnCollectionID}, '
+      '${FilesDB.columnFileType}, ${FilesDB.columnCreationTime}, '
+      '${FilesDB.columnLocalDateTime} FROM ${FilesDB.filesTable} NOT INDEXED '
+      'WHERE ${FilesDB.columnUploadedFileID} != -1 '
+      'ORDER BY ${FilesDB.columnGeneratedID}',
+    );
+    try {
+      final cursor = statement.selectCursor();
+      while (cursor.moveNext()) {
+        final [
+          fileID as int,
+          collectionID as int?,
+          fileType as int,
+          creationTime as int?,
+          localDateTime as int?,
+        ] = cursor.current.values;
+        if (hiddenCollectionIDs.contains(collectionID)) {
+          hiddenFileIDs.add(fileID);
+        }
+        if (getFileType(fileType) == FileType.video ||
+            (creationTime ?? 0) <= 0) {
+          times.remove(fileID);
+        } else if (localDateTime == null) {
+          return null;
+        } else {
+          times[fileID] = localDateTime;
+        }
+      }
+    } finally {
+      statement.dispose();
+    }
+    hiddenFileIDs.forEach(times.remove);
+    return CaptureTimes(times);
   };
 }

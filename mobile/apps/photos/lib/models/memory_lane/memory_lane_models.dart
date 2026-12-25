@@ -91,6 +91,8 @@ class MemoryLaneComputeLogEntry {
   final int faceCount;
   final int lastComputedMicros;
   final int logicVersion;
+  final String? inputsFingerprint;
+  final List<String> facesWithoutDetails;
 
   MemoryLaneComputeLogEntry({
     required this.personId,
@@ -100,6 +102,8 @@ class MemoryLaneComputeLogEntry {
     this.name,
     this.birthDate,
     this.isCluster = false,
+    this.inputsFingerprint,
+    this.facesWithoutDetails = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -110,6 +114,9 @@ class MemoryLaneComputeLogEntry {
     "lastComputed": lastComputedMicros,
     "logicVersion": logicVersion,
     "isCluster": isCluster,
+    "inputsFingerprint": ?inputsFingerprint,
+    if (facesWithoutDetails.isNotEmpty)
+      "facesWithoutDetails": facesWithoutDetails,
   };
 
   factory MemoryLaneComputeLogEntry.fromJson(Map<String, dynamic> json) {
@@ -121,6 +128,10 @@ class MemoryLaneComputeLogEntry {
       lastComputedMicros: json["lastComputed"] as int? ?? 0,
       logicVersion: json["logicVersion"] as int? ?? 0,
       isCluster: json["isCluster"] as bool? ?? false,
+      inputsFingerprint: json["inputsFingerprint"] as String?,
+      facesWithoutDetails: [
+        ...?(json["facesWithoutDetails"] as List?)?.cast<String>(),
+      ],
     );
   }
 
@@ -139,6 +150,8 @@ class MemoryLaneComputeLogEntry {
       lastComputedMicros: lastComputedMicros ?? this.lastComputedMicros,
       logicVersion: logicVersion ?? this.logicVersion,
       isCluster: isCluster,
+      inputsFingerprint: inputsFingerprint,
+      facesWithoutDetails: facesWithoutDetails,
     );
   }
 }
