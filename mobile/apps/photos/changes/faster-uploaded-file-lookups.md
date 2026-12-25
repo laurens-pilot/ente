@@ -1,0 +1,1 @@
+- Deleting your own photos from an album someone shared with you is faster in large libraries.

@@ -45,6 +45,10 @@ class FilesDB with SqlDbBase {
       "END AS $_pubDateTime";
   bool _ordersByLocalDateTime = false;
 
+  // SQLite only considers uploaded_file_id_index and cid_uid when a query
+  // repeats their partial predicate.
+  static const _isUploaded = '$columnUploadedFileID != -1';
+
   static final Logger _logger = Logger("FilesDB");
 
   static const filesTable = 'files';
@@ -108,6 +112,7 @@ class FilesDB with SqlDbBase {
     ...addFileMaterializationOrderIndex(),
     ...addLocalDateTime(),
     ...addLocalDateTimeOrderIndex(),
+    ...addUploadedFileIDIndex(),
   ];
 
   static const List<String> _columnNames = [
@@ -463,6 +468,18 @@ class FilesDB with SqlDbBase {
     ];
   }
 
+  // Partial, so that queries for files that are not uploaded do not switch to
+  // it: those rows all share the value -1.
+  static List<String> addUploadedFileIDIndex() {
+    return [
+      '''
+        CREATE INDEX IF NOT EXISTS uploaded_file_id_index
+        ON $filesTable($columnUploadedFileID)
+        WHERE $columnUploadedFileID != -1;
+      ''',
+    ];
+  }
+
   Future<void> clearTable() async {
     final db = await instance.sqliteAsyncDB;
     await db.execute('DELETE FROM $filesTable');
@@ -630,7 +647,8 @@ class FilesDB with SqlDbBase {
   Future<EnteFile?> getAnyUploadedFile(int uploadedID) async {
     final db = await instance.sqliteAsyncDB;
     final results = await db.getAll(
-      'SELECT * FROM $filesTable WHERE $columnUploadedFileID = ?',
+      'SELECT * FROM $filesTable WHERE $columnUploadedFileID = ? '
+      'AND $_isUploaded ORDER BY $columnGeneratedID',
       [uploadedID],
     );
     if (results.isEmpty) {
@@ -1113,7 +1131,8 @@ class FilesDB with SqlDbBase {
     final db = await instance.sqliteAsyncDB;
     final results = await db.getAll(
       'SELECT * FROM $filesTable WHERE $columnLocalID IS NOT NULL AND '
-      '$columnOwnerID = ? AND $columnUploadedFileID = ?',
+      '$columnOwnerID = ? AND $columnUploadedFileID = ? AND $_isUploaded '
+      'ORDER BY $columnGeneratedID',
       [userID, uploadedFileID],
     );
     if (results.isEmpty) {
@@ -1585,7 +1604,7 @@ class FilesDB with SqlDbBase {
     );
     await db.execute(
       'UPDATE $filesTable '
-      'SET $updateAssignments WHERE $columnUploadedFileID = ?',
+      'SET $updateAssignments WHERE $columnUploadedFileID = ? AND $_isUploaded',
       parameterSet,
     );
   }
@@ -1612,7 +1631,8 @@ class FilesDB with SqlDbBase {
     final inParam = uploadedFileIDs.join(',');
 
     await db.execute(
-      'DELETE FROM $filesTable WHERE $columnUploadedFileID IN ($inParam)',
+      'DELETE FROM $filesTable WHERE $columnUploadedFileID IN ($inParam) '
+      'AND $_isUploaded',
     );
   }
 
@@ -1712,7 +1732,8 @@ class FilesDB with SqlDbBase {
       await tx.execute(
         '''
       DELETE FROM $filesTable
-      WHERE $columnCollectionID = ? AND $columnUploadedFileID IN (${uploadedFileIDs.join(', ')});
+      WHERE $columnCollectionID = ? AND $columnUploadedFileID IN (${uploadedFileIDs.join(', ')})
+      AND $columnCollectionID != -1 AND $_isUploaded;
     ''',
         [collectionID],
       );
@@ -1767,7 +1788,8 @@ class FilesDB with SqlDbBase {
     await db.execute(
       '''
       DELETE FROM $filesTable
-      WHERE $columnCollectionID = ? AND $columnUploadedFileID IN ($inParam);
+      WHERE $columnCollectionID = ? AND $columnUploadedFileID IN ($inParam)
+      AND $columnCollectionID != -1 AND $_isUploaded;
       ''',
       [collectionID],
     );
@@ -1876,7 +1898,8 @@ class FilesDB with SqlDbBase {
     final db = await instance.sqliteAsyncDB;
     final rows = await db.getAll(
       'SELECT * FROM $filesTable WHERE $columnUploadedFileID = ? AND '
-      '$columnCollectionID = ? LIMIT 1',
+      '$columnCollectionID = ? AND $columnCollectionID != -1 AND $_isUploaded '
+      'LIMIT 1',
       [uploadedFileID, collectionID],
     );
     return rows.isNotEmpty;
@@ -1890,7 +1913,8 @@ class FilesDB with SqlDbBase {
     final inParam = ids.map((id) => "'$id'").join(',');
     final db = await instance.sqliteAsyncDB;
     final results = await db.getAll(
-      'SELECT * FROM $filesTable WHERE $columnUploadedFileID IN ($inParam)',
+      'SELECT * FROM $filesTable WHERE $columnUploadedFileID IN ($inParam) '
+      'AND $_isUploaded ORDER BY $columnGeneratedID',
     );
     final files = convertToFiles(results);
     for (final file in files) {
@@ -1919,7 +1943,8 @@ class FilesDB with SqlDbBase {
     final inParam = ids.map((id) => "'$id'").join(',');
     final db = await instance.sqliteAsyncDB;
     final results = await db.getAll(
-      'SELECT * FROM $filesTable WHERE $columnUploadedFileID IN ($inParam) ORDER BY ${order.orderByClause}',
+      'SELECT * FROM $filesTable WHERE $columnUploadedFileID IN ($inParam) '
+      'AND $_isUploaded ORDER BY ${order.orderByClause}',
     );
     final files = convertToFiles(results);
     final result = await applyDBFilters(
@@ -1941,7 +1966,9 @@ class FilesDB with SqlDbBase {
     }
     final db = await instance.sqliteAsyncDB;
     final results = await db.getAll(
-      'SELECT * FROM $filesTable WHERE $columnUploadedFileID IN (${uploadedFileIDs.join(',')})',
+      'SELECT * FROM $filesTable '
+      'WHERE $columnUploadedFileID IN (${uploadedFileIDs.join(',')}) '
+      'AND $_isUploaded',
     );
     return convertToFiles(results);
   }
@@ -1956,7 +1983,8 @@ class FilesDB with SqlDbBase {
     final inParam = ids.map((id) => "'$id'").join(',');
     final db = await instance.sqliteAsyncDB;
     final results = await db.getAll(
-      'SELECT * FROM $filesTable WHERE $columnUploadedFileID IN ($inParam)',
+      'SELECT * FROM $filesTable WHERE $columnUploadedFileID IN ($inParam) '
+      'AND $_isUploaded ORDER BY $columnGeneratedID',
     );
     final files = convertToFiles(results);
     for (EnteFile eachFile in files) {
@@ -1968,12 +1996,15 @@ class FilesDB with SqlDbBase {
     return result;
   }
 
+  // In ascending order, because callers pick the first album that fits.
   Future<Set<int>> getAllCollectionIDsOfFile(int uploadedFileID) async {
     final db = await instance.sqliteAsyncDB;
     final results = await db.getAll(
       '''
       SELECT DISTINCT $columnCollectionID FROM $filesTable
-      WHERE $columnUploadedFileID = ? AND $columnCollectionID != -1
+      WHERE $columnUploadedFileID = ? AND $_isUploaded
+      AND $columnCollectionID != -1
+      ORDER BY $columnCollectionID
     ''',
       [uploadedFileID],
     );
@@ -2125,7 +2156,7 @@ class FilesDB with SqlDbBase {
     final inParam = uploadedFileIds.join(',');
     final results = await db.getAll('''
       SELECT DISTINCT $columnCollectionID FROM $filesTable
-      WHERE $columnUploadedFileID IN ($inParam)
+      WHERE $columnUploadedFileID IN ($inParam) AND $_isUploaded
       AND $columnCollectionID IS NOT NULL
       AND $columnCollectionID != -1
     ''');
@@ -2182,7 +2213,7 @@ class FilesDB with SqlDbBase {
     await db.executeBatch('''
       UPDATE $filesTable
       SET $columnFileSize = ?
-      WHERE $columnUploadedFileID = ?;
+      WHERE $columnUploadedFileID = ? AND $_isUploaded;
     ''', parameterSets);
   }
 
@@ -2595,7 +2626,7 @@ class FilesDB with SqlDbBase {
     await db.execute('''
       UPDATE $filesTable
       SET $columnLocalID = NULL
-      WHERE $columnUploadedFileID IN ($inParam)
+      WHERE $columnUploadedFileID IN ($inParam) AND $_isUploaded
       ''');
   }
 
