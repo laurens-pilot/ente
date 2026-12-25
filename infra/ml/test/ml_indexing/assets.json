@@ -10,9 +10,9 @@
   },
   "python_golden": {
     "path": "goldens/python/results.json",
-    "url": "https://raw.githubusercontent.com/ente/test-fixtures/13c7cf83717140be20b32e6fbb178d5f15ea09ea/ml/indexing/v1/goldens/python/results.json",
-    "size": 440894,
-    "sha256": "2def6506e098234abc2e6e10febd820b8e3e66d6ad4c9525cb4f1cec3418f9b6"
+    "url": "https://raw.githubusercontent.com/laurens-pilot/test-fixtures/d083590ab9e267fa11a18ac964f14161295c99ce/ml/indexing/v1/goldens/python/results.json",
+    "size": 440977,
+    "sha256": "db76f2390dcf243fea6c0406b6bdaea20cc8b1d36ec9ec2d7b13be85622c881e"
   },
   "onnx_runtime": {
     "version": "1.31.0-r1",
