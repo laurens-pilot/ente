@@ -1,6 +1,5 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import "dart:async";
-import "dart:collection";
 
 import "package:collection/collection.dart";
 import "package:ente_components/ente_components.dart";
@@ -26,7 +25,7 @@ class BackupStatusScreen extends StatefulWidget {
 }
 
 class _BackupStatusScreenState extends State<BackupStatusScreen> {
-  final LinkedHashMap<String, BackupItem> _items = LinkedHashMap();
+  final _items = <String, ValueNotifier<BackupItem>>{};
   final List<BackupItem> _uploadedItems = [];
   StreamSubscription? _fileUploadedSubscription;
   StreamSubscription? _backupUpdatedSubscription;
@@ -35,7 +34,7 @@ class _BackupStatusScreenState extends State<BackupStatusScreen> {
   void initState() {
     super.initState();
 
-    _items.addAll(FileUploader.instance.allBackups);
+    FileUploader.instance.allBackups.forEach(_updateItem);
     checkBackupUpdatedEvent();
     _loadUploadedItems();
   }
@@ -72,12 +71,30 @@ class _BackupStatusScreenState extends State<BackupStatusScreen> {
     _backupUpdatedSubscription = Bus.instance.on<BackupUpdatedEvent>().listen((
       event,
     ) {
+      var isListChanged = false;
       for (final localID in event.removedLocalIDs) {
-        _items.remove(localID);
+        isListChanged |= _items.remove(localID) != null;
       }
-      _items.addAll(event.upserts);
-      safeSetState();
+      for (final MapEntry(key: localID, value: item) in event.upserts.entries) {
+        isListChanged |= _updateItem(localID, item);
+      }
+      if (isListChanged) {
+        safeSetState();
+      }
     });
+  }
+
+  /// Returns whether the list has to be sorted again. After a progress update,
+  /// only the item's card is rebuilt.
+  bool _updateItem(String localID, BackupItem item) {
+    final notifier = _items[localID];
+    if (notifier == null) {
+      _items[localID] = ValueNotifier(item);
+      return true;
+    }
+    final isStatusChanged = notifier.value.status != item.status;
+    notifier.value = item;
+    return isStatusChanged;
   }
 
   void safeSetState() {
@@ -95,9 +112,13 @@ class _BackupStatusScreenState extends State<BackupStatusScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final queue = _items.entries
-        .where((entry) => entry.value.status != BackupItemStatus.uploaded)
-        .sortedBy<num>((entry) => entry.value.status.index);
+    final queue = [
+      for (final status in BackupItemStatus.values)
+        if (status != BackupItemStatus.uploaded)
+          ..._items.entries.where(
+            (entry) => entry.value.value.status == status,
+          ),
+    ];
     final queueIndices = {
       for (var index = 0; index < queue.length; index++)
         queue[index].key: index,
@@ -130,9 +151,10 @@ class _BackupStatusScreenState extends State<BackupStatusScreen> {
                 itemBuilder: (context, index) {
                   if (index < queue.length) {
                     final entry = queue[index];
-                    return BackupItemCard(
-                      item: entry.value,
+                    return ValueListenableBuilder(
                       key: ValueKey(entry.key),
+                      valueListenable: entry.value,
+                      builder: (_, item, _) => BackupItemCard(item: item),
                     );
                   }
                   final historyIndex = itemCount - 1 - index;

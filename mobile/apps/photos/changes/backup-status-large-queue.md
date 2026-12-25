@@ -1,0 +1,1 @@
+- Fixed the backup status screen stuttering while a very large backup is running.
