@@ -163,10 +163,13 @@ Future<ShareResult> shareLinkWithDescription(
   return shareText(text, context: context, key: key);
 }
 
+/// Moves [sharedMedia] into the app's shared media directory, or copies it
+/// there if [keepOriginals] is set.
 Future<List<EnteFile>> convertIncomingSharedMediaToFile(
   List<SharedMediaFile> sharedMedia,
-  int collectionID,
-) async {
+  int collectionID, {
+  bool keepOriginals = false,
+}) async {
   final List<EnteFile> localFiles = [];
   for (var media in sharedMedia) {
     if (!(media.type == SharedMediaType.image ||
@@ -185,20 +188,18 @@ Future<List<EnteFile>> convertIncomingSharedMediaToFile(
         : '';
     final sharedLocalId = const Uuid().v4() + safeExtension;
     enteFile.title = basename(media.path);
+    final sharedMediaPath =
+        Configuration.instance.getSharedMediaDirectory() + "/" + sharedLocalId;
     var ioFile = File(media.path);
     try {
-      ioFile = ioFile.renameSync(
-        Configuration.instance.getSharedMediaDirectory() + "/" + sharedLocalId,
-      );
+      ioFile = keepOriginals
+          ? ioFile.copySync(sharedMediaPath)
+          : ioFile.renameSync(sharedMediaPath);
     } catch (e) {
-      if (e is FileSystemException) {
+      if (e is FileSystemException && !keepOriginals) {
         // renameSync may not move files across filesystems.
         _logger.info("Creating new copy of file in path ${ioFile.path}");
-        final newIoFile = ioFile.copySync(
-          Configuration.instance.getSharedMediaDirectory() +
-              "/" +
-              sharedLocalId,
-        );
+        final newIoFile = ioFile.copySync(sharedMediaPath);
         if (media.path.contains("io.ente.photos")) {
           _logger.info("delete original file in path ${ioFile.path}");
           ioFile.deleteSync();

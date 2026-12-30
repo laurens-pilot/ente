@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:io";
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import "package:dio/dio.dart";
@@ -14,6 +15,7 @@ import "package:photos/events/collection_updated_event.dart";
 import 'package:photos/models/collection/collection.dart';
 import 'package:photos/models/file/file.dart';
 import 'package:photos/models/selected_files.dart';
+import "package:photos/module/download/file.dart" show getSharedMediaFilePath;
 import "package:photos/module/upload/service/file_uploader.dart";
 import "package:photos/services/collections_service.dart";
 import 'package:photos/services/favorites_service.dart';
@@ -205,15 +207,21 @@ extension CollectionFileActions on CollectionActions {
     return true;
   }
 
+  /// Adding [sharedFiles] moves them into the app, so they are gone from their
+  /// original path even if this fails. Set [keepSharedFiles] to leave them in
+  /// place when they are the only copy.
   Future<bool> addToCollection(
     BuildContext context,
     int collectionID,
     bool showProgressDialog, {
     List<EnteFile>? selectedFiles,
     List<SharedMediaFile>? sharedFiles,
+    bool keepSharedFiles = false,
     List<AssetEntity>? picketAssets,
     ValueChanged<CollectionUploadProgress?>? onUploadProgress,
   }) async {
+    // Copies that must be removed if adding fails, as nothing refers to them.
+    final untrackedCopies = <File>[];
     ProgressDialog? dialog = showProgressDialog
         ? createProgressDialog(
             context,
@@ -228,8 +236,19 @@ extension CollectionFileActions on CollectionActions {
       final int currentUserID = Configuration.instance.getUserID()!;
       if (sharedFiles != null) {
         filesPendingUpload.addAll(
-          await convertIncomingSharedMediaToFile(sharedFiles, collectionID),
+          await convertIncomingSharedMediaToFile(
+            sharedFiles,
+            collectionID,
+            keepOriginals: keepSharedFiles,
+          ),
         );
+        if (keepSharedFiles) {
+          untrackedCopies.addAll(
+            filesPendingUpload.map(
+              (file) => File(getSharedMediaFilePath(file)),
+            ),
+          );
+        }
       } else if (picketAssets != null) {
         filesPendingUpload.addAll(
           await convertPicketAssets(picketAssets, collectionID),
@@ -302,6 +321,7 @@ extension CollectionFileActions on CollectionActions {
             filesPendingUpload,
           );
           await FilesDB.instance.insertMultiple(filesPendingUpload);
+          untrackedCopies.clear();
           Bus.instance.fire(
             CollectionUpdatedEvent(
               collectionID,
@@ -322,6 +342,9 @@ extension CollectionFileActions on CollectionActions {
       return true;
     } catch (e, s) {
       logger.severe("Failed to add to album", e, s);
+      for (final copy in untrackedCopies) {
+        copy.delete().ignore();
+      }
       await dialog?.hide();
       if (context.mounted &&
           (onUploadProgress == null ||
