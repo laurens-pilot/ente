@@ -23,6 +23,7 @@ class FolderWatcher {
     private deletedFolderPaths: string[] = [];
     private previouslyInaccessiblePaths = new Set<string>();
     private uploadRunning = false;
+    private hasFailedUpload = false;
     private isPaused = false;
     private uploadedFileForPath = new Map<string, EnteFile>();
     private unUploadableFilePaths = new Set<string>();
@@ -125,6 +126,8 @@ class FolderWatcher {
                 );
                 this.triggerSyncWithDisk();
             }
+
+            this.retryFailedUpload();
         } catch (e) {
             log.error("Error checking watch folder accessibility", e);
         }
@@ -167,6 +170,7 @@ class FolderWatcher {
         this.eventQueue.push(event);
         log.info("Folder watch event", event);
         this.debouncedRunNextEvent();
+        this.retryFailedUpload();
     }
 
     private registerListeners() {
@@ -387,6 +391,29 @@ class FolderWatcher {
         this.uploadRunning = false;
 
         this.debouncedRunNextEvent();
+    }
+
+    /**
+     * Release the watcher after the upload it requested failed as a whole.
+     *
+     * The files of that upload are not retried immediately, since the cause
+     * (e.g. being offline) likely still persists. They are picked up by a
+     * rescan on the next file event or when the app is next focused.
+     */
+    uploadFailed() {
+        log.info("Folder watch upload failed, will retry later");
+
+        this.activeWatch = undefined;
+        this.uploadRunning = false;
+        this.hasFailedUpload = true;
+
+        this.debouncedRunNextEvent();
+    }
+
+    private retryFailedUpload() {
+        if (!this.hasFailedUpload) return;
+        this.hasFailedUpload = false;
+        this.triggerSyncWithDisk();
     }
 
     private deduceSyncedAndIgnored(uploadedItems: UploadAsset[]) {

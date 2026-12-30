@@ -124,3 +124,42 @@ test("folder watch rechecks the uploader after reading the watches", async () =>
         "/photos/watched/a.jpg",
     ]);
 });
+
+test("folder watch continues after a failed upload and retries its files", async () => {
+    const { watcher, upload } = await initWatcher(() => false);
+
+    addFile("/photos/watched/a.jpg");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(upload).toHaveBeenCalledOnce();
+
+    watcher.uploadFailed();
+    expect(watcher.isUploadRunning()).toBe(false);
+
+    // The cause likely persists, so do not retry in a loop.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(upload).toHaveBeenCalledOnce();
+
+    addFile("/photos/watched/b.jpg");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenLastCalledWith("watched", [
+        "/photos/watched/a.jpg",
+        "/photos/watched/b.jpg",
+    ]);
+});
+
+test("folder watch retries a failed upload when the app is focused", async () => {
+    const { watcher, upload } = await initWatcher(() => false);
+
+    addFile("/photos/watched/a.jpg");
+    await vi.advanceTimersByTimeAsync(2000);
+    watcher.uploadFailed();
+
+    await watcher.checkAccessibility();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenLastCalledWith("watched", [
+        "/photos/watched/a.jpg",
+    ]);
+});
