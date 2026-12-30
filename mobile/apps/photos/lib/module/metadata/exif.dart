@@ -49,7 +49,10 @@ Future<Map<String, IfdTag>> getExif(EnteFile file) async {
       throw Exception("Failed to fetch origin file");
     }
     final exif = await readExifAsync(originFile);
-    if (!file.isRemoteOnlyFile && Platform.isIOS) {
+    // Files shared into the app are read in place, so this is the only copy.
+    if (!file.isRemoteOnlyFile &&
+        !file.isSharedMediaToAppSandbox &&
+        Platform.isIOS) {
       try {
         final deleted = await deleteFileSystemEntityIfPresent(originFile);
         if (!deleted) {
