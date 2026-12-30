@@ -26,9 +26,9 @@ Medians of 11 runs in a compiled Dart program with a small class that has the sa
 
 ## Tests
 
-- New tests in `test/models/selected_files_test.dart`: unselect, tap and retain with two files whose `localID` was cleared. All three fail on the old code.
-- `flutter test test/models test/ui/viewer/gallery test/ui/device_picker test/ui/map test/ui/tools`: all 236 pass.
-- `flutter analyze` on the two Dart files: no issues. `dart format`: clean.
+- Not in this PR: temporary tests for unselect, tap and retain with two files whose `localID` was cleared. They passed with the fix, and all three failed on the old code.
+- `flutter test test/models/selected_files_test.dart test/ui/viewer/gallery`: all 110 pass.
+- `flutter analyze` on the changed file: no issues. `dart format`: clean.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

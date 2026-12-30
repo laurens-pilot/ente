@@ -50,10 +50,10 @@ The uploads themselves do not get faster. This removes a freeze, it does not sho
 
 ## Tests
 
-- New `backup_change_batcher_test.dart`: merging and order, removed then added, added then removed, a change made during delivery, an error while sending, 200 random sequences through the real `UploadQueue`, and 500 files queued through the real `FileUploader` giving one event. That last test fails without the fix.
-- The full Photos test suite: all 1,044 pass.
+- Not in this PR: temporary tests for merging and order, removed then added, added then removed, a change made during delivery, an error while sending, 200 random sequences through the real `UploadQueue`, and 500 files queued through the real `FileUploader` giving one event. All passed with the fix, and the last one failed without it.
+- The full Photos test suite passed with those tests included (1,044). After removing them, `flutter test test/module/upload`: all 72 pass.
 - There are no widget tests for the two listeners. The comparison above was a temporary benchmark and is not in this PR.
-- `flutter analyze` on the three Dart files: no issues. `dart format`: clean.
+- `flutter analyze` on the changed files: no issues. `dart format`: clean.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

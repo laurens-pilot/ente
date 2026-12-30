@@ -50,9 +50,9 @@ HEIC and AVIF go through the phone's own decoder, which I could only check by re
 
 ## Tests
 
-- New `test/utils/image_util_test.dart`: all 8 EXIF orientations from a path and from bytes, a JPEG with missing pixels, and garbage, empty and missing files. The orientation and unreadable-file tests also pass on the old code; the missing-pixels test fails there, as intended.
-- `flutter test test/utils test/module test/ui/viewer/file`: all 418 pass.
-- `flutter analyze` on the Photos app: no issues. `dart format`: clean.
+- Not in this PR: temporary tests for all 8 EXIF orientations from a path and from bytes, a JPEG with missing pixels, and garbage, empty and missing files. All passed with the fix.
+- `flutter test test/module/upload test/ui/viewer/file`: all 187 pass.
+- `flutter analyze` on the changed file: no issues. `dart format`: clean.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
