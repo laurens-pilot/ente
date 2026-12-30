@@ -24,6 +24,15 @@ struct InlineContent: Equatable {
         }
     }
 
+    var approximateLength: Int {
+        segments.reduce(0) { length, segment in
+            switch segment {
+            case .text(let text): return length + text.characters.count
+            case .math(let latex): return length + latex.count
+            }
+        }
+    }
+
     func appending(_ text: String) -> Self {
         Self(segments: segments + [.text(AttributedString(text))])
     }
@@ -67,6 +76,7 @@ struct MarkdownBlock: Identifiable, Equatable {
         case code(text: String)
         case math(text: String)
         case list(items: [InlineContent], firstNumber: Int?)
+        case table(header: [InlineContent], rows: [[InlineContent]])
         case divider
     }
 
@@ -275,6 +285,12 @@ struct MarkdownParser {
             let items = unorderedList.children.compactMap { $0 as? ListItem }.map(renderListItem)
                 .filter { !$0.isEmpty }
             return items.isEmpty ? [] : [.list(items: items, firstNumber: nil)]
+        case let table as Markdown.Table:
+            return [
+                .table(
+                    header: renderTableCells(table.head),
+                    rows: table.body.children.map(renderTableCells))
+            ]
         default:
             var nestedBlocks: [MarkdownBlock.Kind] = []
             for child in markup.children {
@@ -282,6 +298,17 @@ struct MarkdownParser {
             }
             return nestedBlocks
         }
+    }
+
+    private func renderTableCells(_ row: Markup) -> [InlineContent] {
+        row.children.map { renderInlineChildren($0) }
+    }
+
+    // Quotes and list items only hold inline content, so show their tables as lines of text.
+    private func renderTableText(_ table: Markdown.Table) -> InlineContent {
+        let rows = [renderTableCells(table.head)] + table.body.children.map(renderTableCells)
+        return InlineContent.joined(
+            rows.map { InlineContent.joined($0, separator: " | ") }, separator: "\n")
     }
 
     private func renderBlockQuote(_ quote: BlockQuote) -> InlineContent {
@@ -303,6 +330,10 @@ struct MarkdownParser {
                 if !text.isEmpty {
                     parts.append(text)
                 }
+                continue
+            }
+            if let table = child as? Markdown.Table {
+                parts.append(renderTableText(table))
                 continue
             }
             if let list = child as? OrderedList {
@@ -337,6 +368,10 @@ struct MarkdownParser {
                 if !text.isEmpty {
                     parts.append(text)
                 }
+                continue
+            }
+            if let table = child as? Markdown.Table {
+                parts.append(renderTableText(table))
                 continue
             }
             if let list = child as? OrderedList {

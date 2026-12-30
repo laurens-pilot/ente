@@ -752,7 +752,7 @@ struct MarkdownView: View {
                 switch kind {
                 case .heading, .paragraph, .blockquote, .list:
                     return true
-                case .code, .math, .divider:
+                case .code, .math, .table, .divider:
                     return false
                 }
             } ?? false
@@ -833,6 +833,8 @@ struct MarkdownView: View {
                             }
                         }
                     }
+                case .table(let header, let rows):
+                    TableBlockView(header: header, rows: rows)
                 case .divider:
                     Divider()
                         .background(EnsuColor.border)
@@ -965,6 +967,73 @@ struct CodeBlockView: View {
                 .stroke(EnsuColor.border, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: EnsuCornerRadius.codeBlock, style: .continuous))
+    }
+}
+
+struct TableBlockView: View {
+    let header: [InlineContent]
+    let rows: [[InlineContent]]
+
+    private static let headerFonts = InlineFontSet(
+        normal: EnsuFont.message(size: 15, weight: .semibold),
+        code: EnsuFont.code(size: 15, weight: .semibold),
+        mathSize: 15
+    )
+
+    var body: some View {
+        let widths = columnWidths
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                rowView(header, widths: widths, fonts: Self.headerFonts)
+                    .background(EnsuColor.fillFaint)
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    Rectangle()
+                        .fill(EnsuColor.border)
+                        .frame(width: widths.reduce(0, +), height: 1)
+                    rowView(row, widths: widths, fonts: messageInlineFonts)
+                }
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: EnsuCornerRadius.codeBlock)
+                .stroke(EnsuColor.border, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: EnsuCornerRadius.codeBlock, style: .continuous))
+    }
+
+    // Fixed widths keep the columns of separate rows aligned and make long cells wrap.
+    private var columnWidths: [CGFloat] {
+        header.indices.map { column in
+            let longest =
+                ([header] + rows).map { row in
+                    column < row.count ? row[column].approximateLength : 0
+                }.max() ?? 0
+            return min(max(CGFloat(longest) * 8 + 2 * EnsuSpacing.sm, 64), 220)
+        }
+    }
+
+    private func rowView(_ cells: [InlineContent], widths: [CGFloat], fonts: InlineFontSet)
+        -> some View
+    {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(zip(cells, widths).enumerated()), id: \.offset) { _, column in
+                cellView(column.0, fonts: fonts)
+                    .padding(EnsuSpacing.sm)
+                    .frame(width: column.1, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cellView(_ cell: InlineContent, fonts: InlineFontSet) -> some View {
+        if cell.hasMath {
+            InlineMathTextView(text: cell, fonts: fonts, textColor: EnsuColor.textPrimary)
+        } else {
+            Text(cell.attributedText)
+                .font(fonts.normal)
+                .foregroundStyle(EnsuColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

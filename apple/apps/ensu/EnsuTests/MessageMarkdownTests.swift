@@ -111,6 +111,37 @@ final class MessageMarkdownTests: XCTestCase {
             })
     }
 
+    func testTables() {
+        let source =
+            "Before\n\n| Name | Cost |\n|---|--:|\n| **Tea** | $x^2$ |\n| Milk | |\n\nAfter"
+        let blocks = MarkdownParser.parse(source)
+        XCTAssertEqual(blocks.count, 3)
+        guard blocks.count == 3, case .table(let header, let rows) = blocks[1].kind else {
+            return XCTFail("Expected a table between two paragraphs")
+        }
+        XCTAssertEqual(header.map(plainText), ["Name", "Cost"])
+        XCTAssertEqual(rows.map { $0.map(plainText) }, [["Tea", ""], ["Milk", ""]])
+        XCTAssertEqual(mathSpans(rows[0][1]), ["x^2"])
+        XCTAssertEqual(
+            rows[0][0].attributedText.runs.first?.inlinePresentationIntent, .stronglyEmphasized)
+
+        guard
+            let list = MarkdownParser.parse("- Prices\n\n  | A | B |\n  |---|---|\n  | 1 | 2 |")
+                .first,
+            case .list(let items, _) = list.kind
+        else { return XCTFail("Expected a list") }
+        XCTAssertEqual(items.map(plainText), ["Prices\nA | B\n1 | 2"])
+
+        guard let quote = MarkdownParser.parse("> | A | B |\n> |---|---|\n> | 1 | 2 |").first,
+            case .blockquote(let text) = quote.kind
+        else { return XCTFail("Expected a quote") }
+        XCTAssertEqual(plainText(text), "A | B\n1 | 2")
+    }
+
+    private func plainText(_ inline: InlineContent) -> String {
+        String(inline.attributedText.characters)
+    }
+
     private func paragraph(_ source: String) -> InlineContent {
         let blocks = MarkdownParser.parse(source)
         guard blocks.count == 1, case .paragraph(let inline) = blocks[0].kind else {
