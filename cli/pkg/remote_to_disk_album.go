@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ente/cli/internal/api"
 	"github.com/ente/cli/pkg/model"
 	"github.com/ente/cli/pkg/model/export"
 	"log"
@@ -30,6 +31,14 @@ func (c *ClICtrl) createLocalFolderForRemoteAlbums(ctx context.Context, account 
 			if meta, ok := albumIDToMetaMap[album.ID]; ok {
 				album.AlbumName = meta.AlbumName
 				if filter.SkipAlbum(album, false) {
+					continue
+				}
+				inUse, err := c.isAlbumInUseByAnotherAccount(ctx, account, album.ID)
+				if err != nil {
+					return err
+				}
+				if inUse {
+					log.Printf("Keeping album %s as another account still exports it", meta.AlbumName)
 					continue
 				}
 				log.Printf("Deleting album %s as it is deleted", meta.AlbumName)
@@ -87,6 +96,35 @@ func (c *ClICtrl) createLocalFolderForRemoteAlbums(ctx context.Context, account 
 		albumIDToMetaMap[album.ID] = &metaData
 	}
 	return nil
+}
+
+// isAlbumInUseByAnotherAccount reports whether another account that exports to
+// the same directory still has the album.
+func (c *ClICtrl) isAlbumInUseByAnotherAccount(ctx context.Context, account model.Account, albumID int64) (bool, error) {
+	accounts, err := c.GetAccounts(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, other := range accounts {
+		if other.App != api.AppPhotos || other.UserID == account.UserID ||
+			filepath.Clean(other.ExportDir) != filepath.Clean(account.ExportDir) {
+			continue
+		}
+		// An account that has never been synced has no buckets yet.
+		if err := createDataBuckets(c.DB, other); err != nil {
+			return false, err
+		}
+		albums, err := c.getRemoteAlbums(context.WithValue(ctx, "account_key", other.AccountKey()))
+		if err != nil {
+			return false, err
+		}
+		for _, album := range albums {
+			if album.ID == albumID && !album.IsDeleted {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func sanitizeAlbumFolderName(name string) string {
