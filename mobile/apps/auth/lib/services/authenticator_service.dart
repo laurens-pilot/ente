@@ -269,7 +269,6 @@ class AuthenticatorService {
     if (pendingUpdate.isEmpty) return;
     final session = authenticatedSession();
     for (final pending in pendingUpdate) {
-      // The entry may have been edited or deleted while others were pushed.
       final entity = await _db.getEntryByID(pending.generatedID);
       if (entity == null) continue;
       if (entity.id == null) {

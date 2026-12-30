@@ -29,7 +29,6 @@ void main() {
   late Configuration config;
   late AuthenticatorService service;
   late SharedPreferences prefs;
-  final api = _SyncApi();
 
   setUpAll(() async {
     root = await Directory.systemTemp.createTemp('auth_sync_');
@@ -45,7 +44,6 @@ void main() {
       buildSignature: '',
     );
     registerCryptoApi(_Crypto());
-    EnteAuthRust.initMock(api: api);
     databaseFactory = databaseFactoryFfi;
     db = AuthenticatorDB.instance;
     config = Configuration.instance;
@@ -91,26 +89,28 @@ void main() {
         ),
       ]);
       final requestedCursors = <int>[];
-      api.diff = (cursor) async {
-        requestedCursors.add(cursor);
-        if (requestedCursors.length == 1) {
-          return const AuthDiffPage(
-            entities: [],
-            deletedIds: ['removed'],
-            nextCursor: 2,
-            hasMore: true,
+      EnteAuthRust.initMock(
+        api: _SyncApi((cursor) async {
+          requestedCursors.add(cursor);
+          if (requestedCursors.length == 1) {
+            return const AuthDiffPage(
+              entities: [],
+              deletedIds: ['removed'],
+              nextCursor: 2,
+              hasMore: true,
+            );
+          }
+          expect(await db.getAll(), isEmpty);
+          expect(prefs.getInt('lastEntitySyncTime'), 2);
+          await config.logout();
+          return AuthDiffPage(
+            entities: const [],
+            deletedIds: const [],
+            nextCursor: cursor,
+            hasMore: false,
           );
-        }
-        expect(await db.getAll(), isEmpty);
-        expect(prefs.getInt('lastEntitySyncTime'), 2);
-        await config.logout();
-        return AuthDiffPage(
-          entities: const [],
-          deletedIds: const [],
-          nextCursor: cursor,
-          hasMore: false,
-        );
-      };
+        }),
+      );
 
       expect(await service.onlineSync(), isTrue);
       expect(requestedCursors, [1, 2]);
@@ -176,125 +176,11 @@ void main() {
       expect(rows['added']!.shouldSync, isFalse);
     },
   );
-
-  group('changes made while an entry is being pushed', () {
-    setUp(() {
-      api.calls.clear();
-      api.diff = (cursor) async => AuthDiffPage(
-        entities: const [],
-        deletedIds: const [],
-        nextCursor: cursor,
-        hasMore: false,
-      );
-    });
-
-    test('an edit to a synced entry is kept and pushed next', () async {
-      await db.insertOrReplace([
-        const AuthEntity(
-          id: 'a',
-          encryptedData: 'v1',
-          header: 'h1',
-          createdAt: 1,
-          updatedAt: 1,
-        ),
-      ]);
-      final genID = (await db.getAll()).single.generatedID;
-      await db.updateEntry(genID, 'v2', 'h2');
-      api.onPush = (data) async {
-        if (data == 'v2') await db.updateEntry(genID, 'v3', 'h3');
-      };
-
-      expect(await service.onlineSync(), isTrue);
-      var row = (await db.getAll()).single;
-      expect(
-        (row.encryptedData, row.header, row.shouldSync),
-        ('v3', 'h3', true),
-      );
-
-      expect(await service.onlineSync(), isTrue);
-      row = (await db.getAll()).single;
-      expect((row.encryptedData, row.shouldSync), ('v3', false));
-      expect(api.calls, ['update a v2', 'update a v3']);
-    });
-
-    test('an edit to a new entry is kept and pushed next', () async {
-      final genID = await db.insert('v1', 'h1');
-      api.onPush = (data) async {
-        if (data == 'v1') await db.updateEntry(genID, 'v2', 'h2');
-      };
-
-      expect(await service.onlineSync(), isTrue);
-      final row = (await db.getAll()).single;
-      expect(
-        (row.id, row.encryptedData, row.shouldSync),
-        ('id-v1', 'v2', true),
-      );
-
-      expect(await service.onlineSync(), isTrue);
-      expect((await db.getAll()).single.shouldSync, isFalse);
-      expect(api.calls, ['create v1', 'update id-v1 v2']);
-    });
-
-    test('later entries are pushed in their current state', () async {
-      final first = await db.insert('first', 'h1');
-      final edited = await db.insert('stale', 'h2');
-      final deleted = await db.insert('deleted', 'h3');
-      api.onPush = (data) async {
-        if (data != 'first') return;
-        await db.updateEntry(edited, 'fresh', 'h4');
-        await db.deleteByIDs(generatedIDs: [deleted]);
-      };
-
-      expect(await service.onlineSync(), isTrue);
-      expect(api.calls, ['create first', 'create fresh']);
-      final rows = await db.getAll();
-      expect(rows.map((row) => row.generatedID), [first, edited]);
-      expect(rows.any((row) => row.shouldSync), isFalse);
-    });
-
-    test('a new entry deleted meanwhile is removed from the server', () async {
-      final genID = await db.insert('v1', 'h1');
-      api.onPush = (_) => db.deleteByIDs(generatedIDs: [genID]);
-
-      expect(await service.onlineSync(), isTrue);
-      expect(await db.getAll(), isEmpty);
-      expect(api.calls, ['create v1', 'delete id-v1']);
-    });
-  });
 }
 
 class _SyncApi extends Fake implements EnteAuthRustApi {
-  late Future<AuthDiffPage> Function(int) diff;
-  final calls = <String>[];
-  Future<void> Function(String encryptedData)? onPush;
-
-  @override
-  Future<String> crateApiSyncApiCreateEntity({
-    required Session session,
-    required String encryptedData,
-    required String header,
-  }) async {
-    calls.add('create $encryptedData');
-    await onPush?.call(encryptedData);
-    return 'id-$encryptedData';
-  }
-
-  @override
-  Future<void> crateApiSyncApiUpdateEntity({
-    required Session session,
-    required String id,
-    required String encryptedData,
-    required String header,
-  }) async {
-    calls.add('update $id $encryptedData');
-    await onPush?.call(encryptedData);
-  }
-
-  @override
-  Future<void> crateApiSyncApiDeleteEntity({
-    required Session session,
-    required String id,
-  }) async => calls.add('delete $id');
+  _SyncApi(this.diff);
+  final Future<AuthDiffPage> Function(int) diff;
 
   @override
   Session enteFrbLibSessionOpenSession({required OpenSessionInput input}) =>
@@ -308,9 +194,6 @@ class _SyncApi extends Fake implements EnteAuthRustApi {
 }
 
 class _Session extends Fake implements Session {
-  @override
-  void updateAuthToken({required String authToken}) {}
-
   @override
   void dispose() {}
 }

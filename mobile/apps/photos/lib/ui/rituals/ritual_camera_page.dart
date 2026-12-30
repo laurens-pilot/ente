@@ -519,7 +519,6 @@ class _RitualCameraPageState extends State<RitualCameraPage>
         widget.albumId!,
         true,
         sharedFiles: shared,
-        // The captures exist nowhere else, so keep them for a retry.
         keepSharedFiles: true,
       );
       saved = true;

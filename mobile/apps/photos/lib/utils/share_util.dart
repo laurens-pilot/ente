@@ -163,8 +163,6 @@ Future<ShareResult> shareLinkWithDescription(
   return shareText(text, context: context, key: key);
 }
 
-/// Moves [sharedMedia] into the app's shared media directory, or copies it
-/// there if [keepOriginals] is set.
 Future<List<EnteFile>> convertIncomingSharedMediaToFile(
   List<SharedMediaFile> sharedMedia,
   int collectionID, {

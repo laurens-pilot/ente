@@ -304,7 +304,6 @@ struct MarkdownParser {
         row.children.map { renderInlineChildren($0) }
     }
 
-    // Quotes and list items only hold inline content, so show their tables as lines of text.
     private func renderTableText(_ table: Markdown.Table) -> InlineContent {
         let rows = [renderTableCells(table.head)] + table.body.children.map(renderTableCells)
         return InlineContent.joined(

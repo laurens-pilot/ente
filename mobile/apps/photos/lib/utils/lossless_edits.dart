@@ -61,7 +61,6 @@ Future<Uint8List> _transformFileLossless(
     }
     return out;
   } finally {
-    // Files shared into the app are read in place, so this is the only copy.
     if (f != null &&
         !src.isRemoteOnlyFile &&
         !src.isSharedMediaToAppSandbox &&

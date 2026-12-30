@@ -123,10 +123,6 @@ class AuthenticatorDB extends EnteBaseDatabase {
     await batch.commit(noResult: true);
   }
 
-  /// Records that [pushed] is on the server as [id]. An entry that was edited
-  /// after [pushed] was read keeps the edit and stays marked for sync.
-  ///
-  /// Returns false if the entry no longer exists.
   Future<bool> markPushed(LocalAuthEntity pushed, String id) async {
     final db = await instance.database;
     final affectedRows = await db.rawUpdate(

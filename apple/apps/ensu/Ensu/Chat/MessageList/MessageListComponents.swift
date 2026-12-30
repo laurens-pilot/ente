@@ -1001,7 +1001,6 @@ struct TableBlockView: View {
         .clipShape(RoundedRectangle(cornerRadius: EnsuCornerRadius.codeBlock, style: .continuous))
     }
 
-    // Fixed widths keep the columns of separate rows aligned and make long cells wrap.
     private var columnWidths: [CGFloat] {
         header.indices.map { column in
             let longest =

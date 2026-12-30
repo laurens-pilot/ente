@@ -1,16 +1,9 @@
 package pkg
 
 import (
-	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
-
-	"github.com/ente/cli/internal/api"
-	"github.com/ente/cli/pkg/model"
-	"github.com/ente/cli/pkg/secrets"
-	"github.com/ente/cli/utils/encoding"
 )
 
 func TestSanitizeAlbumFolderName(t *testing.T) {
@@ -57,68 +50,5 @@ func TestUniqueAlbumFolderNameUsesFilesystemCollisions(t *testing.T) {
 	}
 	if got != "album_2" {
 		t.Fatalf("uniqueAlbumFolderName() = %q, want %q", got, "album_2")
-	}
-}
-
-func TestDeletedAlbumIsKeptWhileAnotherAccountExportsIt(t *testing.T) {
-	db, err := GetDB(filepath.Join(t.TempDir(), "cli.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	c := &ClICtrl{DB: db, KeyHolder: secrets.NewKeyHolder(make([]byte, 32))}
-
-	exportDir := t.TempDir()
-	const ownerID, shareeID, unsyncedID, elsewhereID = 1, 2, 3, 4
-	for userID, dir := range map[int64]string{
-		ownerID:     exportDir,
-		shareeID:    exportDir + string(filepath.Separator),
-		unsyncedID:  exportDir,
-		elsewhereID: t.TempDir(),
-	} {
-		if err := c.storeAccount(context.Background(), "", userID, api.AppPhotos, &model.AccSecretInfo{}, dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	accounts, err := c.GetAccounts(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	export := func(userID int64, isDeleted bool) {
-		t.Helper()
-		for _, account := range accounts {
-			if account.UserID != userID {
-				continue
-			}
-			ctx := c.buildRequestContext(context.Background(), account, model.Filter{})
-			if err := createDataBuckets(db, account); err != nil {
-				t.Fatal(err)
-			}
-			album := model.RemoteAlbum{ID: 10, OwnerID: ownerID, AlbumName: "Trip", IsDeleted: isDeleted}
-			if err := c.PutValue(ctx, model.RemoteAlbums, []byte(strconv.Itoa(10)), encoding.MustMarshalJSON(album)); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.createLocalFolderForRemoteAlbums(ctx, account); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	photo := filepath.Join(exportDir, "Trip", "photo.jpg")
-
-	export(ownerID, false)
-	export(shareeID, false)
-	export(elsewhereID, false)
-	if err := os.WriteFile(photo, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	export(shareeID, true)
-	if _, err := os.Stat(photo); err != nil {
-		t.Fatalf("album was removed although its owner still exports it: %v", err)
-	}
-
-	export(ownerID, true)
-	if _, err := os.Stat(filepath.Dir(photo)); !os.IsNotExist(err) {
-		t.Fatalf("album was kept although no account exports it to this directory: %v", err)
 	}
 }

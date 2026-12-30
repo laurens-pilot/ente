@@ -98,8 +98,6 @@ func (c *ClICtrl) createLocalFolderForRemoteAlbums(ctx context.Context, account 
 	return nil
 }
 
-// isAlbumInUseByAnotherAccount reports whether another account that exports to
-// the same directory still has the album.
 func (c *ClICtrl) isAlbumInUseByAnotherAccount(ctx context.Context, account model.Account, albumID int64) (bool, error) {
 	accounts, err := c.GetAccounts(ctx)
 	if err != nil {
@@ -110,7 +108,6 @@ func (c *ClICtrl) isAlbumInUseByAnotherAccount(ctx context.Context, account mode
 			filepath.Clean(other.ExportDir) != filepath.Clean(account.ExportDir) {
 			continue
 		}
-		// An account that has never been synced has no buckets yet.
 		if err := createDataBuckets(c.DB, other); err != nil {
 			return false, err
 		}

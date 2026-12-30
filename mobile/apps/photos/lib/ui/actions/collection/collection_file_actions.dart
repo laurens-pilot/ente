@@ -207,9 +207,6 @@ extension CollectionFileActions on CollectionActions {
     return true;
   }
 
-  /// Adding [sharedFiles] moves them into the app, so they are gone from their
-  /// original path even if this fails. Set [keepSharedFiles] to leave them in
-  /// place when they are the only copy.
   Future<bool> addToCollection(
     BuildContext context,
     int collectionID,
@@ -220,7 +217,6 @@ extension CollectionFileActions on CollectionActions {
     List<AssetEntity>? picketAssets,
     ValueChanged<CollectionUploadProgress?>? onUploadProgress,
   }) async {
-    // Copies that must be removed if adding fails, as nothing refers to them.
     final untrackedCopies = <File>[];
     ProgressDialog? dialog = showProgressDialog
         ? createProgressDialog(

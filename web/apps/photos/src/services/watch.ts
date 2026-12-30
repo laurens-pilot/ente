@@ -393,13 +393,6 @@ class FolderWatcher {
         this.debouncedRunNextEvent();
     }
 
-    /**
-     * Release the watcher after the upload it requested failed as a whole.
-     *
-     * The files of that upload are not retried immediately, since the cause
-     * (e.g. being offline) likely still persists. They are picked up by a
-     * rescan on the next file event or when the app is next focused.
-     */
     uploadFailed() {
         log.info("Folder watch upload failed, will retry later");
 
