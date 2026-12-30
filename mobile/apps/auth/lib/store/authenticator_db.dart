@@ -123,15 +123,22 @@ class AuthenticatorDB extends EnteBaseDatabase {
     await batch.commit(noResult: true);
   }
 
-  Future<void> updateLocalEntity(LocalAuthEntity localAuthEntity) async {
+  /// Records that [pushed] is on the server as [id]. An entry that was edited
+  /// after [pushed] was read keeps the edit and stays marked for sync.
+  ///
+  /// Returns false if the entry no longer exists.
+  Future<bool> markPushed(LocalAuthEntity pushed, String id) async {
     final db = await instance.database;
-    await db.update(
-      entityTable,
-      localAuthEntity.toMap(),
-      where: '_generatedID = ?',
-      whereArgs: [localAuthEntity.generatedID],
-      conflictAlgorithm: ConflictAlgorithm.replace,
+    final affectedRows = await db.rawUpdate(
+      '''
+      UPDATE OR REPLACE $entityTable
+      SET id = ?,
+          shouldSync = CASE WHEN encryptedData = ? AND header = ? THEN 0 ELSE 1 END
+      WHERE _generatedID = ?
+      ''',
+      [id, pushed.encryptedData, pushed.header, pushed.generatedID],
     );
+    return affectedRows > 0;
   }
 
   Future<LocalAuthEntity?> getEntryByID(int genID) async {

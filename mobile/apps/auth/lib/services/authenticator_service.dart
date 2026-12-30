@@ -268,7 +268,10 @@ class AuthenticatorService {
     _logger.info("${pendingUpdate.length} entries to be updated at remote");
     if (pendingUpdate.isEmpty) return;
     final session = authenticatedSession();
-    for (LocalAuthEntity entity in pendingUpdate) {
+    for (final pending in pendingUpdate) {
+      // The entry may have been edited or deleted while others were pushed.
+      final entity = await _db.getEntryByID(pending.generatedID);
+      if (entity == null) continue;
       if (entity.id == null) {
         _logger.info("Adding new entry");
         final id = await rust.createEntity(
@@ -276,7 +279,10 @@ class AuthenticatorService {
           encryptedData: entity.encryptedData,
           header: entity.header,
         );
-        await _db.updateLocalEntity(entity.copyWith(id: id, shouldSync: false));
+        if (!await _db.markPushed(entity, id)) {
+          _logger.info("Entry was deleted while it was being added");
+          await rust.deleteEntity(session: session, id: id);
+        }
       } else {
         _logger.info("Updating entry");
         await rust.updateEntity(
@@ -285,7 +291,7 @@ class AuthenticatorService {
           encryptedData: entity.encryptedData,
           header: entity.header,
         );
-        await _db.updateLocalEntity(entity.copyWith(shouldSync: false));
+        await _db.markPushed(entity, entity.id!);
       }
     }
     _logger.info("Initiating remote sync since local entries were pushed");
