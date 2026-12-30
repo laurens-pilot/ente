@@ -50,7 +50,3 @@ The table covers the listing of files. Signing in and downloading thumbnails are
 - Except for the slow phone row, runs shared the machine with other work, so small differences are not meaningful. Rows with 1 run show no spread.
 - The before and after runs at 300 ms were not made back to back.
 - Not measured: 20 Mbit/s, slower phones than the one simulated, and a slow phone with a very large account.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

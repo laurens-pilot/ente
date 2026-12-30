@@ -50,7 +50,3 @@ Slow phone: median of 5 app runs (4 at 9,877 groups). Linux: median of 3 app run
 - New `test/models/similar_files_test.dart` compares groups, deleted photos and album additions with the old algorithm on 500 random inputs, including photos in several groups and duplicate upload IDs.
 - The old and new page showed the same content after a delete at 400, 3,600 and 9,877 groups. At 400 groups they also matched when the trash request failed and when adding to an album failed.
 - `flutter test` on the new test, `selected_files_test.dart` and `test/ui/tools`: all 36 pass. `dart format` and `flutter analyze` on the three Dart files: clean.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

@@ -94,7 +94,3 @@ No phone, no iOS or Android run. The test machine is x86 Linux; phones are simul
 - New `test/gateways/collections_gateway_test.dart` with a real TLS server that speaks HTTP/2 and HTTP/1.1: all pages of a first diff and public albums avoid HTTP/2, small diffs stay on it, and errors (401, 502 with HTML, connection lost halfway) look the same to callers. All four fail without the change in `network.dart`.
 - `flutter test` for gateways, sync, collections, upload/download modules and core: all 213 pass.
 - `flutter analyze` on `lib` and the new test: no issues. `dart format`: clean.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

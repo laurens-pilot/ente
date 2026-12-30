@@ -58,7 +58,3 @@ Peak memory of the app was 595 to 597 MB before and 609 to 613 MB after on the L
 - The small libraries were scored with one seed per size and shape. Two 8,000-photo sets are not in the comparison, because the run of the old version hit its time limit.
 - `cargo audit` and the other checks in `rust/scripts/lint.sh`.
 - Slow or dropped connections do not apply: the search runs on the device.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

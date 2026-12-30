@@ -36,7 +36,3 @@ Desktop Linux (x86), release build, 87,000 files, 50 people and 20 unnamed group
 - Not committed: the process was killed at 12 moments at 10k files. The cache stayed readable, and the timelines after the next launch equalled a full recalculation.
 
 **Not tested:** a phone (Android or iOS), a simulated slow phone, a whole app launch, before/after timings at sizes other than 87k, only a few people changed, and first launch after the update. Photos and faces were generated, and face crops were placeholder files. Network does not apply.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

@@ -67,7 +67,3 @@ Peak memory grew by about 20 MB when opening a 50-file page in the 87k library, 
 - `cargo test -p ente-photos`, `cargo clippy` with warnings as errors, `cargo fmt --check`, `flutter analyze` and `dart format` on the changed files, and 141 related Dart tests pass. The full lint script was not run.
 
 The generated bindings are git-ignored. To rebuild them, run `flutter pub get` in `mobile/`, then `cargo codegen frb photos` in `rust/`.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

@@ -71,7 +71,3 @@ How much of each flow this is:
 - After a dropped connection nothing is deleted locally, and trying again works, as before.
 
 Not tested: a real phone, iOS or Android. The slower phones are simulated by pausing the app most of the time on one core, which does not cover slow storage. Limited bandwidth was not simulated, because the delete request is only a few kilobytes.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

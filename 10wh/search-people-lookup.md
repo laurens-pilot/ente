@@ -60,7 +60,3 @@ What is left of a query is mostly the city and country lookup, which this PR doe
 - I broke the change in nine ways (for example no deletion guard, no cluster limit, case-sensitive matching). Each time at least one test failed.
 - `flutter test test/services` plus every other test file that mentions search, people or faces: all 214 pass.
 - `flutter analyze` on the touched files: no issues. `dart format`: clean.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

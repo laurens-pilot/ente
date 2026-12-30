@@ -54,7 +54,3 @@ The uploads themselves do not get faster. This removes a freeze, it does not sho
 - The full Photos test suite passed with those tests included (1,044). After removing them, `flutter test test/module/upload`: all 72 pass.
 - There are no widget tests for the two listeners. The comparison above was a temporary benchmark and is not in this PR.
 - `flutter analyze` on the changed files: no issues. `dart format`: clean.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

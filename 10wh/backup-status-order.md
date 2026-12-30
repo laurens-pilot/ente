@@ -47,7 +47,3 @@ A frame has 16.7 ms at 60 Hz. At 40,000 the UI thread spent 32% of the time buil
   - Scrolled down, the list keeps its scroll position and its cards when a file above finishes.
 - `flutter test test/ui/settings/backup test/module/upload`: all 84 pass. Merged with the queue freeze fix: all 91 pass. The full app test suite was not run.
 - `flutter analyze` on the backup settings folder and the new test: no issues. `dart format`: clean.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

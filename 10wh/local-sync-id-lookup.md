@@ -76,7 +76,3 @@ The lookup uses the existing unique index that starts with the local ID. I check
 - New `test/services/sync/local_sync_service_test.dart` (9 tests) runs the real sync against a real database and a fake photo library: nothing new, 2,100 photos with every kind of existing row, several albums, edits, a photo taken during a sync, downloads before and during a sync, rows that change while the phone answers, the first import, and the lookup compared with reading all IDs. On the old sync code only the "rows that change" test fails, as intended. Seven deliberately broken versions (for example only the first 500 IDs, no owner check, no lock) each fail at least one test.
 - `flutter test test/services/sync test/db test/module test/ui/home test/services/collections_service_test.dart`: all 287 pass.
 - `flutter analyze` on the Photos app: no issues. `dart format`: clean.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

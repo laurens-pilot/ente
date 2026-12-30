@@ -58,7 +58,3 @@ The network dominates, so this is mainly a CPU and memory win. Local work withou
 - By hand: new archives with upper-case, missing and multi-dot extensions decode to identical bytes in web's `decodeLivePhoto` (JSZip 3.10.2), the Go CLI's `UnpackLive`, `package:archive` 3.6.1 and 4.0.9, and `unzip -t`.
 - By hand: `prepareLivePhotoForUpload` with a faked photo library gives the expected image and video hash, and leaves no archive or exported video behind when the disk fills partway or the image is missing.
 - By hand: a 4.4 GB video part gives a valid zip64 archive using 13 MB of memory (checked with `unzip -t`).
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat

@@ -60,7 +60,3 @@ Simulated slow phones, all selected, halfway down. The simulation pauses the app
 - `flutter test` on the 13 test files that use the selection: 94 passed.
 - `flutter analyze` on Photos and `dart format`: clean.
 - Scrolling with everything or nothing selected: 5 runs of each version, alternating. Other cases: 2 or 3 runs each.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-https://claude.ai/code/session_01KzXQpdrhRFcsdJNv7uPmat
