@@ -565,12 +565,18 @@ class VideoPreviewService {
       }
 
       final command = <String>[
+        '-threads',
+        '4',
         '-i',
         file.path,
         if (videoFilters.isNotEmpty) ...['-vf', videoFilters.join(',')],
         if (reencodeVideo) ...[
           '-c:v',
           'libx264',
+          '-threads',
+          '4',
+          '-rc-lookahead',
+          '20',
           '-maxrate',
           '2000k',
           '-bufsize',
