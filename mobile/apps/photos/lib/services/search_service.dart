@@ -1303,8 +1303,6 @@ class SearchService {
     return files;
   }
 
-  /// With [nameFilter], returns only the people whose name passes it. Clusters
-  /// without a name are left out and their faces are not read.
   Future<List<GenericSearchResult>> getAllFace(
     int? limit, {
     required int minClusterSize,
@@ -1428,7 +1426,6 @@ class SearchService {
           for (final entry in clusterIDToPersonID.entries)
             if (personIdToPerson.containsKey(entry.value)) entry.key,
         };
-        // SQLite accepts at most 32766 values in one query.
         fileIdToClusterID = clusterIDs.length > 10000
             ? await mlDataDB.getFileIdToClusterIds()
             : await mlDataDB.getFileIdToClusterIDSetForCluster(clusterIDs);
@@ -1582,8 +1579,6 @@ class SearchService {
           ),
         );
 
-      // With a name filter, clusters of people it left out can end up here too.
-      // Their mapping is valid and must stay.
       if (!showIgnoredOnly && nameFilter == null) {
         for (final clusterId in sortedClusterIds) {
           final files = clusterIdToFiles[clusterId]!;

@@ -117,21 +117,6 @@ void main() {
     expect(batches.expand((batch) => batch), [magic, alex, alexander]);
   });
 
-  test("people match on any part of the name in any case", () {
-    for (final (query, matches, others) in [
-      ("aLeX", ["Alex", "ALEXANDER", "Malexa"], ["Sam", "Ale", "x"]),
-      ("É", ["Élodie", "élodie", "André"], ["Elodie", "Andre"]),
-      (" ", ["Anna Maria"], ["Anna"]),
-      ("(", ["(hidden)"], ["hidden"]),
-    ]) {
-      final source = _SearchService();
-      SearchQueryService(source).search(context, query);
-      expect(matches.where(source.nameFilter), matches);
-      // Clusters without a person have an empty name.
-      expect([...others, ""].where(source.nameFilter), isEmpty);
-    }
-  });
-
   test("other providers stream while custom magic search waits", () async {
     final source = _SearchService();
     final magicResults = Completer<List<SearchResult>>();

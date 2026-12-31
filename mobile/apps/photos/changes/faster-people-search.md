@@ -1,1 +1,0 @@
-- Search is faster in libraries with many faces.
