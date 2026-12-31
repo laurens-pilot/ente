@@ -38,8 +38,6 @@ class MemoryLaneService {
   static const _minimumYears = 2;
   static const _minimumFacesPerYear = 4;
   static const _recomputeCooldown = Duration(hours: 2);
-  // Unchanged timelines are still recalculated this often, because a new
-  // detection result (score, blur, size) for a known face is not noticed.
   static const _unchangedRecomputeInterval = Duration(days: 14);
   static const _timelineLogicVersion = 5;
   static const _minimumFaceSidePixels = 128;
@@ -77,9 +75,6 @@ class MemoryLaneService {
   bool get isFeatureEnabled =>
       hasGrantedMLConsent && __isFeatureEnabled && flagService.facesTimeline;
   bool _initialized = false;
-
-  @visibleForTesting
-  bool get hasPendingRequests => _pendingRequests.isNotEmpty;
 
   Timer? _startupBackfillTimer;
 
@@ -762,7 +757,6 @@ class MemoryLaneService {
     }
   }
 
-  /// Whether [_computeTimeline] would return the timeline of [logEntry] again.
   Future<bool> _isUnchanged(
     MemoryLaneComputeLogEntry logEntry,
     Iterable<String> faceIds,
@@ -802,7 +796,6 @@ class MemoryLaneService {
     }
   }
 
-  /// Fills [inputs] with the data that the result was calculated from.
   Future<(MemoryLanePersonTimeline, Map<int, EnteFile>)> _computeTimeline(
     Iterable<String> faceIds,
     String personId,
@@ -1214,8 +1207,6 @@ class MemoryLaneService {
   }
 }
 
-/// One look at the files, shared by everyone who is checked after a launch and
-/// released with the last of their requests.
 class LibraryCaptureTimes {
   late final Future<CaptureTimes?> value = FilesDB.instance
       .getTimelineCaptureTimes(

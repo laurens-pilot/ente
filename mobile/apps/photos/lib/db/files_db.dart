@@ -1883,8 +1883,6 @@ class FilesDB with SqlDbBase {
     return rows.isNotEmpty;
   }
 
-  /// When every photo that can be part of a timeline was taken. Null while some
-  /// rows still lack a local datetime.
   Future<CaptureTimes?> getTimelineCaptureTimes(
     Set<int> hiddenCollectionIDs,
   ) async {
@@ -2937,8 +2935,6 @@ _readTimelineCaptureTimesInDatabase(Set<int> hiddenCollectionIDs) {
   return (CommonDatabase database) async {
     final times = <int, int>{};
     final hiddenFileIDs = <int>{};
-    // A file can have several rows. Like in getFileIDToFileFromIDs, the last
-    // one counts.
     final statement = database.prepare(
       'SELECT ${FilesDB.columnUploadedFileID}, ${FilesDB.columnCollectionID}, '
       '${FilesDB.columnFileType}, ${FilesDB.columnCreationTime}, '

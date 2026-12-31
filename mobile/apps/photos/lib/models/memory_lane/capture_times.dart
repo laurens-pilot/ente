@@ -2,7 +2,6 @@ import "dart:typed_data";
 
 import "package:collection/collection.dart";
 
-/// Capture times by uploaded file ID, in 16 bytes per file.
 class CaptureTimes {
   final Int64List _fileIDs;
   final Int64List _times;
