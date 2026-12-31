@@ -167,6 +167,7 @@ Future<List<EnteFile>> convertIncomingSharedMediaToFile(
   List<SharedMediaFile> sharedMedia,
   int collectionID, {
   bool keepOriginals = false,
+  List<File>? createdCopies,
 }) async {
   final List<EnteFile> localFiles = [];
   for (var media in sharedMedia) {
@@ -189,6 +190,7 @@ Future<List<EnteFile>> convertIncomingSharedMediaToFile(
     final sharedMediaPath =
         Configuration.instance.getSharedMediaDirectory() + "/" + sharedLocalId;
     var ioFile = File(media.path);
+    if (keepOriginals) createdCopies?.add(File(sharedMediaPath));
     try {
       ioFile = keepOriginals
           ? ioFile.copySync(sharedMediaPath)

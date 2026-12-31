@@ -15,7 +15,6 @@ import "package:photos/events/collection_updated_event.dart";
 import 'package:photos/models/collection/collection.dart';
 import 'package:photos/models/file/file.dart';
 import 'package:photos/models/selected_files.dart';
-import "package:photos/module/download/file.dart" show getSharedMediaFilePath;
 import "package:photos/module/upload/service/file_uploader.dart";
 import "package:photos/services/collections_service.dart";
 import 'package:photos/services/favorites_service.dart';
@@ -236,15 +235,9 @@ extension CollectionFileActions on CollectionActions {
             sharedFiles,
             collectionID,
             keepOriginals: keepSharedFiles,
+            createdCopies: untrackedCopies,
           ),
         );
-        if (keepSharedFiles) {
-          untrackedCopies.addAll(
-            filesPendingUpload.map(
-              (file) => File(getSharedMediaFilePath(file)),
-            ),
-          );
-        }
       } else if (picketAssets != null) {
         filesPendingUpload.addAll(
           await convertPicketAssets(picketAssets, collectionID),
