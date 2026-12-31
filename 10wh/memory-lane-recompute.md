@@ -29,10 +29,10 @@ Desktop Linux (x86), release build, 87,000 files, 50 people and 20 unnamed group
 
 ## Tests
 
-- New unit tests and tests with the real databases and Rust library: each input that matters is changed, and the next launch must notice it. Without `ENTE_PHOTOS_FRB_LIBRARY` the database tests are skipped.
-- `test/services/memory_lane`, `test/db`, `collections_service_test.dart` and the Memory Lane widget tests: all 62 pass. `flutter analyze` on the Photos app: no issues.
-- Not committed: 1,600 launches with random changes, each compared with a full recalculation. 853 were skipped and none was wrong. With the capture time deliberately left out of the fingerprint, the same check found 70 wrong timelines.
-- Not committed: old and new builds gave byte-identical timelines at 87k, both with nobody and with everyone changed.
-- Not committed: the process was killed at 12 moments at 10k files. The cache stayed readable, and the timelines after the next launch equalled a full recalculation.
+- Not in this PR: 33 temporary tests, most with the real databases and Rust library. Each input that matters was changed, and the next launch had to notice it. They passed again on current `main`.
+- Not in this PR: 1,600 launches with random changes, each compared with a full recalculation. 853 were skipped and none was wrong. With the capture time deliberately left out of the fingerprint, the same check found 70 wrong timelines.
+- Not in this PR: old and new builds gave byte-identical timelines at 87k, both with nobody and with everyone changed.
+- Not in this PR: the process was killed at 12 moments at 10k files. The cache stayed readable, and the timelines after the next launch equalled a full recalculation.
+- `flutter test test/db`: all 22 pass on current `main`. `flutter analyze`: no issues. `dart format`: clean.
 
 **Not tested:** a phone (Android or iOS), a simulated slow phone, a whole app launch, before/after timings at sizes other than 87k, only a few people changed, and first launch after the update. Photos and faces were generated, and face crops were placeholder files. Network does not apply.

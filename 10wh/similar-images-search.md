@@ -46,9 +46,8 @@ Peak memory of the app was 595 to 597 MB before and 609 to 613 MB after on the L
 
 ## Tests
 
-- New test: with a limit, the stored search returns the same matches as the full search. It fails when the near-duplicate rule or the "twice the limit" rule is removed. No test fails when only the "8 more photos" rule is removed.
-- New test: a match found from one side counts for both.
-- Full `cargo test` for `ente-vecdb` and `ente-photos` passes (1 test ignored, as marked in the code). Clippy with `-D warnings` on both crates and `cargo fmt --check` pass.
+- Not in this PR: two temporary tests. With a limit, the stored search returned the same matches as the full search, and a match found from one side counted for both. The first failed when the near-duplicate rule or the "twice the limit" rule was removed. Both passed again on current `main`.
+- Full `cargo test` for `ente-vecdb` and `ente-photos` passes on current `main` (1 test ignored, as marked in the code). Clippy with `-D warnings` on both crates and `cargo fmt --check` pass.
 
 **Not tested**
 - The older phone simulation with this change. Before it, the first visit took about 32 s there (87,000 photos).

@@ -55,8 +55,6 @@ What is left of a query is mostly the city and country lookup, which this PR doe
 
 ## Tests
 
-- New `test/services/search_service_people_test.dart` runs the real `SearchService` on a small library: a filtered call returns the same people in the same order as filtering the full list (all sort orders, accents, ignored people, shared and orphaned clusters, manual photos); no link is deleted; only matching clusters are read; a person with 40,000 clusters works; local gallery returns nothing.
-- `test/services/search_query_service_test.dart`: one existing test changed. It applies the rule the query service now passes in and still checks that "aLeX" keeps Alex and Alexander and drops Sam. A new test covers case, accents, spaces and empty names.
-- I broke the change in nine ways (for example no deletion guard, no cluster limit, case-sensitive matching). Each time at least one test failed.
-- `flutter test test/services` plus every other test file that mentions search, people or faces: all 214 pass.
-- `flutter analyze` on the touched files: no issues. `dart format`: clean.
+- Changed `search_query_service_test.dart`: the existing test now applies the name rule that search passes in, and still checks that "aLeX" keeps Alex and Alexander and drops Sam.
+- Not in this PR: temporary tests that ran the real `SearchService` on a small library. A filtered call returned the same people in the same order as filtering the full list, deleted no link and read only matching clusters. A person with 40,000 clusters worked. They passed again on current `main`.
+- The related search and collection tests pass on current `main`. `flutter analyze`: no issues. `dart format`: clean.
