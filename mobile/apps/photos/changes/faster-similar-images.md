@@ -1,1 +1,0 @@
-- Finding similar images takes much less time.

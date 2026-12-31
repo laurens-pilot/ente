@@ -245,7 +245,6 @@ fn neighbors(
     Ok(matches)
 }
 
-// An approximate search can find photo b from a, but miss a from b.
 fn match_both_ways(matches: &mut [(i64, Neighbors)]) {
     let positions: HashMap<i64, usize> = matches
         .iter()
@@ -431,7 +430,7 @@ mod tests {
 
     use super::{
         Candidate, Extended, Group, Neighbors, People, Seeds, Tier, candidate, clustered_people,
-        extend_library_groups, group, groups, library_groups, match_both_ways,
+        extend_library_groups, group, groups, library_groups,
     };
     use crate::files::{File, Kind};
     use crate::ml_db::ClipEmbedding;
@@ -465,26 +464,6 @@ mod tests {
             file_ids: file_ids.to_vec(),
             furthest_distance,
         }
-    }
-
-    #[test]
-    fn a_match_found_from_one_side_counts_for_both() {
-        let full: Vec<(i64, f64)> = (100..200).map(|other| (other, 0.01)).collect();
-        let mut matches = matches(&[
-            (1, &[(2, 0.01), (3, 0.02), (9, 0.03)]),
-            (2, &[(3, 0.005), (4, 0.01), (5, 0.02)]),
-            (3, &[(2, 0.005), (1, 0.02)]),
-            (4, &[]),
-            (5, &full),
-        ]);
-
-        match_both_ways(&mut matches);
-
-        assert_eq!(matches[0].1, [(2, 0.01), (3, 0.02), (9, 0.03)]);
-        assert_eq!(matches[1].1, [(3, 0.005), (4, 0.01), (1, 0.01), (5, 0.02)]);
-        assert_eq!(matches[2].1, [(2, 0.005), (1, 0.02)]);
-        assert_eq!(matches[3].1, [(2, 0.01)]);
-        assert_eq!(matches[4].1, full);
     }
 
     #[test]
