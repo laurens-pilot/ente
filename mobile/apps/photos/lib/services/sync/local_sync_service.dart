@@ -99,72 +99,74 @@ class LocalSyncService {
       return _existingSync!.future;
     }
     _existingSync = Completer<void>();
-    final int ownerID = Configuration.instance.getUserIDV2();
+    try {
+      final int ownerID = Configuration.instance.getUserIDV2();
 
-    // Local sync must not race downloads; that can create incorrect FilesDB
-    // rows.
-    await _lock.synchronized(() async {
-      final existingLocalFileIDs = await _db.getExistingLocalFileIDs(ownerID);
-      _logger.info("${existingLocalFileIDs.length} localIDs were discovered");
+      // Local sync must not race downloads; that can create incorrect FilesDB
+      // rows.
+      await _lock.synchronized(() async {
+        final existingLocalFileIDs = await _db.getExistingLocalFileIDs(ownerID);
+        _logger.info("${existingLocalFileIDs.length} localIDs were discovered");
 
-      final syncStartTime = DateTime.now().microsecondsSinceEpoch;
-      final lastDBUpdationTime = _prefs.getInt(kDbUpdationTimeKey) ?? 0;
-      final startTime = DateTime.now().microsecondsSinceEpoch;
-      if (lastDBUpdationTime != 0) {
-        await _loadAndStoreDiff(
-          existingLocalFileIDs,
-          fromTime: lastDBUpdationTime,
-          toTime: syncStartTime,
-        );
-      } else {
-        Bus.instance.fire(
-          SyncStatusUpdate(SyncStatus.startedFirstGalleryImport),
-        );
-        var startTime = 0;
-        var toYear = 2010;
-        var toTime = DateTime(toYear).microsecondsSinceEpoch;
-        while (toTime < syncStartTime) {
+        final syncStartTime = DateTime.now().microsecondsSinceEpoch;
+        final lastDBUpdationTime = _prefs.getInt(kDbUpdationTimeKey) ?? 0;
+        final startTime = DateTime.now().microsecondsSinceEpoch;
+        if (lastDBUpdationTime != 0) {
+          await _loadAndStoreDiff(
+            existingLocalFileIDs,
+            fromTime: lastDBUpdationTime,
+            toTime: syncStartTime,
+          );
+        } else {
+          Bus.instance.fire(
+            SyncStatusUpdate(SyncStatus.startedFirstGalleryImport),
+          );
+          var startTime = 0;
+          var toYear = 2010;
+          var toTime = DateTime(toYear).microsecondsSinceEpoch;
+          while (toTime < syncStartTime) {
+            await _loadAndStoreDiff(
+              existingLocalFileIDs,
+              fromTime: startTime,
+              toTime: toTime,
+            );
+            startTime = toTime;
+            toYear++;
+            toTime = DateTime(toYear).microsecondsSinceEpoch;
+          }
           await _loadAndStoreDiff(
             existingLocalFileIDs,
             fromTime: startTime,
-            toTime: toTime,
+            toTime: syncStartTime,
           );
-          startTime = toTime;
-          toYear++;
-          toTime = DateTime(toYear).microsecondsSinceEpoch;
         }
-        await _loadAndStoreDiff(
-          existingLocalFileIDs,
-          fromTime: startTime,
-          toTime: syncStartTime,
-        );
-      }
-      final hasCompletedInitialImport = hasCompletedFirstImport();
-      final shouldCompleteLocalGalleryHandoff =
-          !isLocalGalleryMode && localSettings.isFromLocalGalleryToEnte;
-      if (!hasCompletedInitialImport || shouldCompleteLocalGalleryHandoff) {
-        await _prefs.setBool(kHasCompletedFirstImportKey, true);
-        if (isLocalGalleryMode) {
-          await localSettings.setIsFromLocalGalleryToEnte(true);
-        } else if (shouldCompleteLocalGalleryHandoff) {
-          await localSettings.setIsFromLocalGalleryToEnte(false);
+        final hasCompletedInitialImport = hasCompletedFirstImport();
+        final shouldCompleteLocalGalleryHandoff =
+            !isLocalGalleryMode && localSettings.isFromLocalGalleryToEnte;
+        if (!hasCompletedInitialImport || shouldCompleteLocalGalleryHandoff) {
+          await _prefs.setBool(kHasCompletedFirstImportKey, true);
+          if (isLocalGalleryMode) {
+            await localSettings.setIsFromLocalGalleryToEnte(true);
+          } else if (shouldCompleteLocalGalleryHandoff) {
+            await localSettings.setIsFromLocalGalleryToEnte(false);
+          }
+          if (backupPreferenceService.hasSkippedOnboardingPermission) {
+            await backupPreferenceService.setOnboardingPermissionSkipped(false);
+          }
+          await _refreshDeviceFolderCountAndCover(isFirstSync: true);
+          _logger.info("first gallery import finished");
+          Bus.instance.fire(
+            SyncStatusUpdate(SyncStatus.completedFirstGalleryImport),
+          );
         }
-        if (backupPreferenceService.hasSkippedOnboardingPermission) {
-          await backupPreferenceService.setOnboardingPermissionSkipped(false);
-        }
-        await _refreshDeviceFolderCountAndCover(isFirstSync: true);
-        _logger.info("first gallery import finished");
-        Bus.instance.fire(
-          SyncStatusUpdate(SyncStatus.completedFirstGalleryImport),
-        );
-      }
-      final endTime = DateTime.now().microsecondsSinceEpoch;
-      final duration = Duration(microseconds: endTime - startTime);
-      _logger.info("Load took " + duration.inMilliseconds.toString() + "ms");
-    });
-
-    _existingSync?.complete();
-    _existingSync = null;
+        final endTime = DateTime.now().microsecondsSinceEpoch;
+        final duration = Duration(microseconds: endTime - startTime);
+        _logger.info("Load took " + duration.inMilliseconds.toString() + "ms");
+      });
+    } finally {
+      _existingSync?.complete();
+      _existingSync = null;
+    }
   }
 
   Future<bool> _refreshDeviceFolderCountAndCover({bool isFirstSync = false}) =>

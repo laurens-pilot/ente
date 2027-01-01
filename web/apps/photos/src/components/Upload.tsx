@@ -914,6 +914,7 @@ export const Upload: React.FC<UploadProps> = ({
             retrySharedAlbumUploadTarget.current = undefined;
             closeUploadProgress();
             resetUploadUIState();
+            if (watcher.isUploadRunning()) watcher.uploadFailed();
             onGenericError(e);
             return;
         }
@@ -1071,6 +1072,7 @@ export const Upload: React.FC<UploadProps> = ({
             }
         } catch (e) {
             log.error("Failed to upload files", e);
+            if (watcher.isUploadRunning()) watcher.uploadFailed();
             closeUploadProgress();
             notifyUser(e);
         } finally {

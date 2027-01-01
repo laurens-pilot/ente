@@ -519,6 +519,7 @@ class _RitualCameraPageState extends State<RitualCameraPage>
         widget.albumId!,
         true,
         sharedFiles: shared,
+        keepSharedFiles: true,
       );
       saved = true;
       if (!mounted) return;

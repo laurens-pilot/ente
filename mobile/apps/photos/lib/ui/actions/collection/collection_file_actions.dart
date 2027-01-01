@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:io";
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import "package:dio/dio.dart";
@@ -211,9 +212,11 @@ extension CollectionFileActions on CollectionActions {
     bool showProgressDialog, {
     List<EnteFile>? selectedFiles,
     List<SharedMediaFile>? sharedFiles,
+    bool keepSharedFiles = false,
     List<AssetEntity>? picketAssets,
     ValueChanged<CollectionUploadProgress?>? onUploadProgress,
   }) async {
+    final untrackedCopies = <File>[];
     ProgressDialog? dialog = showProgressDialog
         ? createProgressDialog(
             context,
@@ -228,7 +231,12 @@ extension CollectionFileActions on CollectionActions {
       final int currentUserID = Configuration.instance.getUserID()!;
       if (sharedFiles != null) {
         filesPendingUpload.addAll(
-          await convertIncomingSharedMediaToFile(sharedFiles, collectionID),
+          await convertIncomingSharedMediaToFile(
+            sharedFiles,
+            collectionID,
+            keepOriginals: keepSharedFiles,
+            createdCopies: untrackedCopies,
+          ),
         );
       } else if (picketAssets != null) {
         filesPendingUpload.addAll(
@@ -302,6 +310,7 @@ extension CollectionFileActions on CollectionActions {
             filesPendingUpload,
           );
           await FilesDB.instance.insertMultiple(filesPendingUpload);
+          untrackedCopies.clear();
           Bus.instance.fire(
             CollectionUpdatedEvent(
               collectionID,
@@ -322,6 +331,9 @@ extension CollectionFileActions on CollectionActions {
       return true;
     } catch (e, s) {
       logger.severe("Failed to add to album", e, s);
+      for (final copy in untrackedCopies) {
+        copy.delete().ignore();
+      }
       await dialog?.hide();
       if (context.mounted &&
           (onUploadProgress == null ||

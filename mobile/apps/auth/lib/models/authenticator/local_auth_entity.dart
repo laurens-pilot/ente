@@ -28,26 +28,6 @@ class LocalAuthEntity {
     this.shouldSync,
   );
 
-  LocalAuthEntity copyWith({
-    int? generatedID,
-    String? id,
-    String? encryptedData,
-    String? header,
-    int? createdAt,
-    int? updatedAt,
-    bool? shouldSync,
-  }) {
-    return LocalAuthEntity(
-      generatedID ?? this.generatedID,
-      id ?? this.id,
-      encryptedData ?? this.encryptedData,
-      header ?? this.header,
-      createdAt ?? this.createdAt,
-      updatedAt ?? this.updatedAt,
-      shouldSync ?? this.shouldSync,
-    );
-  }
-
   Map<String, dynamic> toMap() {
     return {
       '_generatedID': generatedID,
