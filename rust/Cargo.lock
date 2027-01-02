@@ -2985,6 +2985,10 @@ version = "0.0.0"
 dependencies = [
  "ente-photobook",
  "ente-wasm-lib",
+ "js-sys",
+ "serde",
+ "serde-wasm-bindgen",
+ "tsify",
  "wasm-bindgen",
 ]
 

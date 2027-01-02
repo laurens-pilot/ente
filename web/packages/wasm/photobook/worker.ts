@@ -1,6 +1,6 @@
 import { expose, transfer } from "comlink";
 import { ensureArrayBufferBacked } from "ente-utils/bytes";
-import type { PdfX4Writer } from "./pkg/ente_photobook_wasm";
+import type { BlackInkShape, PdfX4Writer } from "./pkg/ente_photobook_wasm";
 
 export class PhotobookWorker {
     private writer: PdfX4Writer | undefined;
@@ -21,9 +21,14 @@ export class PhotobookWorker {
         );
     }
 
-    addPage(pixels: Uint8Array, width: number, height: number) {
+    addPage(
+        pixels: Uint8Array,
+        width: number,
+        height: number,
+        blackInk: BlackInkShape[],
+    ) {
         const chunk = ensureArrayBufferBacked(
-            this.writer!.addPage(pixels, width, height),
+            this.writer!.addPage(pixels, width, height, blackInk),
         );
         return transfer(chunk, [chunk.buffer]);
     }
